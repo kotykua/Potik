@@ -1,0 +1,17 @@
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Залежності
+        run: |
+          dnf install -y git tar gzip curl gcc gcc-c++ make pkgconf-pkg-config \
+            gtk4-devel libadwaita-devel glib2-devel
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --all-targets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: potik-linux-x86_64-${{ github.sha }}
+          path: target/release/potik
