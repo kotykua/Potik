@@ -8,8 +8,6 @@ on:
   schedule:
     - cron: "20 12 * * 5"
   workflow_dispatch:
-
-# За замовчуванням жодних прав; видаємо лише джобі аналізу.
 permissions: {}
 
 concurrency:
@@ -22,9 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      security-events: write # завантаження SARIF
-      packages: read         # приватні CodeQL-паки
-      actions: read          # потрібно лише для приватних репозиторіїв
+      security-events: write
+      packages: read
+      actions: read
       contents: read
 
     strategy:
@@ -34,37 +32,29 @@ jobs:
           - language: actions
             build-mode: none
           - language: rust
-            build-mode: none # Rust підтримує лише none: без повної збірки
+            build-mode: none
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      # CodeQL не збирає крейт повністю, але через rust-analyzer виконує
-      # build.rs і proc-macro. Тому потрібні glib-compile-resources (build.rs)
-      # та dev-пакети GTK4/libadwaita (build-скрипти *-sys крейтів).
-      # ubuntu-24.04: GTK 4.14 >= 4.10, libadwaita 1.5 — відповідає Cargo.toml.
       - name: Install dependencies for Rust extraction
         if: matrix.language == 'rust'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin
-          # Гарантуємо stable >= rust-version 1.92 (edition 2024).
           rustup update stable --no-self-update
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          # Максимальний набір: безпека + якість. Якщо зайвий шум від
-          # quality-запитів — замініть на security-extended.
           queries: security-and-quality
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           category: "/language:${{ matrix.language }}"
