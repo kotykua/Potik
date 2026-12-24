@@ -1,0 +1,109 @@
+name: Release (Linux)
+
+on:
+  release:
+    types: [published]          # спрацьовує, коли ти публікуєш реліз (не чернетку)
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Тег релізу, у який покласти бінарники
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Оптимізації живуть тут, а не в Cargo.toml — локальні dev-збірки не змінюються.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+  CARGO_PROFILE_RELEASE_LTO: "fat"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+  CARGO_PROFILE_RELEASE_STRIP: "symbols"
+  CARGO_PROFILE_RELEASE_DEBUG: "none"
+  CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "false"
+  CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+  # CARGO_PROFILE_RELEASE_PANIC: "abort"   # ← примітка нижче, свідомо вимкнено
+
+jobs:
+  linux:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: write           # щоб залити файли в реліз
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            arch: x86_64
+            cpu: x86-64         # базовий x86-64 (SSE2): жодних AVX/BMI → будь-яке x86_64 залізо
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+            cpu: generic        # базовий ARMv8-A
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      - name: Системні залежності
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgtk-4-dev libadwaita-1-dev \
+            libglib2.0-dev libglib2.0-dev-bin   # glib-compile-resources потрібен для build.rs
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: cargo build --release
+        env:
+          # Ніякого -march=native: ранер має свіжий CPU, а бінарник — для всіх.
+          RUSTFLAGS: "-C target-cpu=${{ matrix.cpu }} -C link-arg=-Wl,-O1 -C link-arg=-Wl,--as-needed"
+        run: cargo build --release --locked --target "${{ matrix.target }}"
+
+      - name: Перевірка портабельності
+        run: |
+          bin="target/${{ matrix.target }}/release/potik"
+          file "$bin"
+          need=$(objdump -T "$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/GLIBC_//' | sort -V | tail -1)
+          limit=2.39
+          echo "Мінімальна glibc: ${need:-немає}"
+          if [ -n "$need" ] && [ "$(printf '%s\n%s\n' "$need" "$limit" | sort -V | tail -1)" != "$limit" ]; then
+            echo "::error::Бінарник вимагає glibc $need, а очікуємо не новішу за $limit"
+            exit 1
+          fi
+
+      - name: Пакування
+        run: |
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          name="potik-${tag}-${{ matrix.arch }}-linux-gnu"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/potik" "dist/$name/potik"
+          chmod 755 "dist/$name/potik"
+          for f in packaging/io.github.kotykua.Potik.desktop packaging/io.github.kotykua.Potik.png LICENSE README.md; do
+            if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
+          done
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - name: Залити в реліз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
