@@ -16,6 +16,7 @@ jobs:
   check:
     name: Build & Test
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -45,10 +46,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
 
-      - name: Build
-        run: cargo build --verbose
+      - name: Build (release, етап codegen)
+        run: cargo build --release --all-targets --locked --verbose
 
-      - name: Run tests
-        run: cargo test --verbose
+      - name: Run tests (unit + integration + doc)
+        run: cargo test --all-features --locked --no-fail-fast --verbose
