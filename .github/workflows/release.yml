@@ -2,7 +2,7 @@ name: Release (Linux)
 
 on:
   release:
-    types: [published]          # спрацьовує, коли ти публікуєш реліз (не чернетку)
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -19,7 +19,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Оптимізації живуть тут, а не в Cargo.toml — локальні dev-збірки не змінюються.
+
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
   CARGO_PROFILE_RELEASE_LTO: "fat"
@@ -28,7 +28,7 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "none"
   CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "false"
   CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
-  # CARGO_PROFILE_RELEASE_PANIC: "abort"   # ← примітка нижче, свідомо вимкнено
+
 
 jobs:
   linux:
@@ -36,7 +36,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
-      contents: write           # щоб залити файли в реліз
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -44,11 +44,11 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
             arch: x86_64
-            cpu: x86-64         # базовий x86-64 (SSE2): жодних AVX/BMI → будь-яке x86_64 залізо
+            cpu: x86-64
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             arch: aarch64
-            cpu: generic        # базовий ARMv8-A
+            cpu: generic
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,19 +61,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config \
             libgtk-4-dev libadwaita-1-dev \
-            libglib2.0-dev libglib2.0-dev-bin   # glib-compile-resources потрібен для build.rs
+            libglib2.0-dev libglib2.0-dev-bin
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           key: ${{ matrix.target }}
 
       - name: cargo build --release
         env:
-          # Ніякого -march=native: ранер має свіжий CPU, а бінарник — для всіх.
+
           RUSTFLAGS: "-C target-cpu=${{ matrix.cpu }} -C link-arg=-Wl,-O1 -C link-arg=-Wl,--as-needed"
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
