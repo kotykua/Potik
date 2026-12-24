@@ -22,12 +22,6 @@ target
 # Stack traces dumped by rustc on internal compiler errors (ICE)
 rustc-ice-*.txt
 
-# RustRover — the JetBrains-specific template is maintained separately:
-# https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
-# Add it to your global gitignore or merge it into this file.
-# Nuclear option (not recommended) — ignore the entire .idea folder:
-#.idea/
-
 # ============================================================================
 #  🧠 JETBRAINS IDEs
 # ============================================================================
@@ -35,43 +29,8 @@ rustc-ice-*.txt
 #  Android Studio · WebStorm · Rider · RustRover
 #  Ref: https://intellij-support.jetbrains.com/hc/en-us/articles/206544839
 
-# ── User-specific ───────────────────────────────────────────────────────────
-.idea/**/workspace.xml
-.idea/**/tasks.xml
-.idea/**/usage.statistics.xml
-.idea/**/dictionaries
-.idea/**/shelf
-
-# ── AWS user-specific ───────────────────────────────────────────────────────
-.idea/**/aws.xml
-
-# ── Generated files ─────────────────────────────────────────────────────────
-.idea/**/contentModel.xml
-
-# ── Sensitive or high-churn files ───────────────────────────────────────────
-.idea/**/dataSources/
-.idea/**/dataSources.ids
-.idea/**/dataSources.local.xml
-.idea/**/sqlDataSources.xml
-.idea/**/dynamic.xml
-.idea/**/uiDesigner.xml
-.idea/**/dbnavigator.xml
-
-# ── Gradle ──────────────────────────────────────────────────────────────────
-.idea/**/gradle.xml
-.idea/**/libraries
-
-# ── Gradle / Maven with auto-import ─────────────────────────────────────────
-# Module files are recreated on auto-import and may cause churn.
-# Uncomment if you use auto-import:
-# .idea/artifacts
-# .idea/compiler.xml
-# .idea/jarRepositories.xml
-# .idea/modules.xml
-# .idea/*.iml
-# .idea/modules
-# *.iml
-# *.ipr
+# ── Full ignore of the IDE project directory ────────────────────────────────
+.idea/
 
 # ── CMake ───────────────────────────────────────────────────────────────────
 cmake-build-*/
@@ -81,22 +40,11 @@ cmake-build-*/
 out/
 
 # ── Plugins ─────────────────────────────────────────────────────────────────
-# Mongo Explorer
-.idea/**/mongoSettings.xml
-
 # mpeltonen/sbt-idea
 .idea_modules/
 
 # JIRA
 atlassian-ide-plugin.xml
-
-# Cursive (Clojure)
-.idea/replstate.xml
-
-# SonarLint
-# see: https://community.sonarsource.com/t/is-the-file-idea-idea-idea-sonarlint-xml-intended-to-be-under-source-control/121119
-.idea/sonarlint/
-.idea/sonarlint.xml
 
 # Crashlytics (Android Studio / IntelliJ)
 com_crashlytics_export_strings.xml
@@ -105,22 +53,7 @@ crashlytics-build.properties
 fabric.properties
 
 # Editor-based HTTP Client
-.idea/httpRequests
 http-client.private.env.json
-
-# Android Studio 3.1+ serialized cache file
-.idea/caches/build_file_checksums.ser
-
-# Apifox Helper cache
-.idea/.cache/.Apifox_Helper
-.idea/ApifoxUploaderProjectSetting.xml
-
-# GitHub Copilot persisted session migrations
-# see: https://github.com/microsoft/copilot-intellij-feedback/issues/712#issuecomment-3322062215
-.idea/**/copilot.data.migration.*.xml
-
-# Kubernetes
-.idea/kubernetes/configs/kubeconfig_*
 
 # ============================================================================
 #  🍎 macOS
