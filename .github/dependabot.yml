@@ -1,20 +1,17 @@
-
-
 version: 2
 
 updates:
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "daily"
       time: "09:00"
       timezone: "Europe/Kyiv"
 
     open-pull-requests-limit: 10
     cooldown:
-      default-days: 7
-      semver-major-days: 14
+      default-days: 0
+      semver-major-days: 0
 
     commit-message:
       prefix: "cargo"
@@ -32,16 +29,16 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "daily"
       time: "09:00"
       timezone: "Europe/Kyiv"
     open-pull-requests-limit: 5
     cooldown:
-      default-days: 7
+      default-days: 0
     commit-message:
       prefix: "ci"
       include: "scope"
