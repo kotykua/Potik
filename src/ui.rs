@@ -17,7 +17,7 @@ mod dialogs;
 
 use dialogs::{show_add_dialog, show_login_dialog, show_settings_dialog};
 
-const APP_ID: &str = "io.github.potik.Downloads";
+const APP_ID: &str = "io.github.kotykua.Potik";
 const CONNECTION_WAIT: Duration = Duration::from_secs(4);
 
 pub fn run() -> glib::ExitCode {

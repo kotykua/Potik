@@ -3,7 +3,7 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     let manifest = "packaging/potik.gresource.xml";
     println!("cargo::rerun-if-changed={manifest}");
-    println!("cargo::rerun-if-changed=packaging/io.github.potik.Downloads.png");
+    println!("cargo::rerun-if-changed=packaging/io.github.kotykua.Potik.png");
 
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
     let status = Command::new("glib-compile-resources")

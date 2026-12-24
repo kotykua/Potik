@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packaging/io.github.potik.Downloads.png" alt="Логотип Potik" width="140"/>
+  <img src="packaging/io.github.kotykua.Potik.png" alt="Логотип Potik" width="140"/>
 </p>
 
 <h1 align="center">Potik · Потік</h1>
@@ -34,7 +34,7 @@ GTK 4 / libadwaita та рушієм [aria2](https://aria2.github.io/). Бага
 дзеркала, докачування, перевірка SHA-256 і підписів GPG - усе в охайному адаптивному вікні.
 Інтерфейс повністю українською.
 
-> Ідентифікатор застосунку: `io.github.potik.Downloads`
+> Ідентифікатор застосунку: `io.github.kotykua.Potik`
 
 <!-- Коли буде готовий знімок екрана, додайте його сюди:
 <p align="center"><img src="packaging/screenshot.png" alt="Знімок екрана Potik" width="820"/></p>
