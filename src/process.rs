@@ -16,7 +16,6 @@ pub(crate) fn anonymous_file(name: &CStr, flags: libc::c_uint) -> io::Result<Fil
 
 pub(crate) fn stop_with_parent(command: &mut Command) {
     let parent = std::process::id() as libc::pid_t;
-    // Only async-signal-safe operations are used between fork and exec.
     unsafe {
         command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) == -1 {

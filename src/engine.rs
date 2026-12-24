@@ -487,7 +487,6 @@ impl Backend {
         self.downloads.insert(0, item);
         self.dirty = true;
         if persist_before_enqueue {
-            // Preserve metadata that the durable aria2 session cannot recover.
             let result = self.flush().and_then(|_| self.enqueue(&self.downloads[0]));
             if let Err(error) = result {
                 self.downloads[0].status = Status::Error;
@@ -561,8 +560,6 @@ impl Backend {
             options["auto-file-renaming"] = json!("false");
             options["allow-overwrite"] = json!("false");
         }
-        // Per-job http-user/http-passwd would also apply to mirrors and
-        // redirects. Tie Basic credentials to the primary URL instead.
         let primary = match &spec.http.login {
             Some(login) => login.authenticate_url(&spec.url).ok_or(LOGIN_REQUIRED)?,
             None if spec.needs_login => return Err(LOGIN_REQUIRED.into()),
@@ -645,7 +642,6 @@ impl Backend {
             return Err("Цей файл уже є серед активних завантажень або в черзі.".into());
         }
         resume.initial_length.get_or_insert(length);
-        // The on-disk length may include gaps when aria2 has a piece map.
         Ok(if has_control { 0 } else { length })
     }
 
@@ -699,7 +695,6 @@ impl Backend {
             }
             self.dirty = true;
         }
-        // Recover queue entries saved by aria2 before the app could write its metadata.
         if startup {
             for (gid, report) in reports_by_id {
                 let url = report["files"][0]["uris"][0]["uri"]
@@ -748,8 +743,6 @@ impl Backend {
         self.downloads.retain(|item| item.status != Status::Removed);
         self.dirty |= self.downloads.len() != removed;
         self.flush()?;
-        // Finished records now live in downloads.json. Prune them from aria2 so
-        // it never writes failed records back to the unfinished queue.
         let mut session_changed = startup;
         if let Some(stopped) = reports[2].as_array() {
             for item in stopped {
@@ -888,7 +881,6 @@ fn apply_report(item: &mut Download, report: &Value) -> Result<bool> {
     }
     item.error = error;
     let total = number(&report["totalLength"]);
-    // A restored paused job can report zero lengths until aria2 reads its control file.
     if total > 0 || !matches!(status, Status::Paused | Status::Waiting) {
         item.completed = number(&report["completedLength"]);
         item.total = total;

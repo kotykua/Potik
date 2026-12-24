@@ -112,8 +112,6 @@ struct RuntimeSession(PathBuf);
 
 impl RuntimeSession {
     fn new() -> io::Result<Self> {
-        // aria2 writes its session using a temporary sibling and rename. Keep
-        // the raw session in tmpfs because it can contain HTTP credentials.
         let directory = Path::new("/dev/shm").join(format!("potik-{}", random_hex::<12>()?));
         fs::DirBuilder::new().mode(0o700).create(&directory)?;
         let session = Self(directory);
@@ -239,8 +237,6 @@ impl Drop for Aria {
 }
 
 fn rpc_config(secret: &str) -> io::Result<File> {
-    // aria2 requires a regular configuration file. Keep the token in an
-    // anonymous file inherited by aria2, outside argv and persistent storage.
     let mut file = anonymous_file(c"potik-aria2", 0)?;
     writeln!(file, "rpc-secret={secret}")?;
     Ok(file)

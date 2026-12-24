@@ -147,7 +147,6 @@ pub fn check(url: &str, http: &HttpOptions) -> LinkCheck {
         return LinkCheck::default();
     };
 
-    // A server may ignore Range and start a full response. Read only headers.
     let status = response.status();
     let headers = response.headers();
     let main_value = |name| {

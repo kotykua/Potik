@@ -63,8 +63,6 @@ impl Checkpoints {
         if contents.is_empty() {
             return Ok(());
         }
-        // aria2 publishes its piece map after flushing its write cache. Make
-        // those bytes durable before publishing our copy of that exact map.
         let Some(metadata) = sync_download(path)? else {
             return Ok(());
         };
@@ -138,8 +136,6 @@ pub fn sync_download(path: &Path) -> Result<Option<Metadata>> {
     let parent = path
         .parent()
         .ok_or("Не вдалося визначити папку завантаження.")?;
-    // Some download locations are exposed through filesystems that implement
-    // file fsync but do not offer directory fsync.
     if let Err(error) = File::open(parent)?.sync_all()
         && !matches!(
             error.raw_os_error(),
