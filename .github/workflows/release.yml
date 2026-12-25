@@ -29,7 +29,6 @@ env:
   CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "false"
   CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
 
-
 jobs:
   linux:
     name: ${{ matrix.target }}
@@ -61,7 +60,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config \
             libgtk-4-dev libadwaita-1-dev \
-            libglib2.0-dev libglib2.0-dev-bin
+            libglib2.0-dev libglib2.0-dev-bin \
+            desktop-file-utils
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
@@ -73,7 +73,6 @@ jobs:
 
       - name: cargo build --release
         env:
-
           RUSTFLAGS: "-C target-cpu=${{ matrix.cpu }} -C link-arg=-Wl,-O1 -C link-arg=-Wl,--as-needed"
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
@@ -102,8 +101,82 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
+      - name: AppDir для AppImage
+        run: |
+          set -eu
+          appdir=AppDir
+          mkdir -p "$appdir/usr/bin" \
+                   "$appdir/usr/share/applications" \
+                   "$appdir/usr/share/pixmaps"
+          cp "target/${{ matrix.target }}/release/potik" "$appdir/usr/bin/potik"
+          chmod 755 "$appdir/usr/bin/potik"
+
+          cp packaging/io.github.kotykua.Potik.desktop "$appdir/"
+          cp packaging/io.github.kotykua.Potik.desktop "$appdir/usr/share/applications/"
+          cp packaging/io.github.kotykua.Potik.png "$appdir/io.github.kotykua.Potik.png"
+          cp packaging/io.github.kotykua.Potik.png "$appdir/usr/share/pixmaps/"
+          ln -sf io.github.kotykua.Potik.png "$appdir/.DirIcon"
+
+          # власні GSettings-схеми, якщо є в packaging/
+          if compgen -G "packaging/*.gschema.xml" > /dev/null; then
+            mkdir -p "$appdir/usr/share/glib-2.0/schemas"
+            cp packaging/*.gschema.xml "$appdir/usr/share/glib-2.0/schemas/"
+            glib-compile-schemas "$appdir/usr/share/glib-2.0/schemas"
+          fi
+
+          cat > "$appdir/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          if [ -d "$HERE/usr/share/glib-2.0/schemas" ]; then
+            export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
+          fi
+          exec "$HERE/usr/bin/potik" "$@"
+          EOF
+          chmod 755 "$appdir/AppRun"
+
+      - name: appimagetool і runtime (fuse2/fuse3)
+        run: |
+          set -eu
+          mkdir -p tools
+          arch="${{ matrix.arch }}"
+
+          curl -fL --retry 3 -o tools/appimagetool.AppImage \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${arch}.AppImage"
+          chmod 755 tools/appimagetool.AppImage
+          # розпаковуємо, щоб не залежати від FUSE на раннері
+          (cd tools && ./appimagetool.AppImage --appimage-extract > /dev/null)
+
+          # legacy-runtime у двох варіантах: під libfuse2 і під libfuse3
+          for flavor in fuse2 fuse3; do
+            curl -fL --retry 3 -o "tools/runtime-${flavor}" \
+              "https://github.com/AppImage/type2-runtime/releases/download/old/runtime-${flavor}-${arch}"
+          done
+
+      - name: Збірка AppImage (fuse2 і fuse3)
+        run: |
+          set -eu
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          base="potik-${tag}-${{ matrix.arch }}-linux-gnu"
+          export ARCH="${{ matrix.arch }}"
+          for flavor in fuse2 fuse3; do
+            out="dist/${base}-${flavor}.AppImage"
+            # gzip, бо legacy-runtime може не вміти zstd
+            tools/squashfs-root/AppRun -n --comp gzip \
+              --runtime-file "tools/runtime-${flavor}" \
+              AppDir "$out"
+            chmod 755 "$out"
+
+            # smoke-тест без FUSE: образ мусить розпаковуватись
+            tmp="$(mktemp -d)"
+            (cd "$tmp" && "$GITHUB_WORKSPACE/$out" --appimage-extract > /dev/null)
+            test -x "$tmp/squashfs-root/usr/bin/potik"
+            rm -rf "$tmp"
+
+            (cd dist && sha256sum "${base}-${flavor}.AppImage" > "${base}-${flavor}.AppImage.sha256")
+          done
+
       - name: Залити в реліз
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.AppImage dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
