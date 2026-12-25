@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/libadwaita-1.5%2B-3584e4?style=flat-square&logo=gnome&logoColor=white" alt="libadwaita"/>
   <img src="https://img.shields.io/badge/platform-Linux-fcc624?style=flat-square&logo=linux&logoColor=black" alt="Linux"/>
   <a href="https://github.com/kotykua/Potik/issues"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome"/></a>
+  <a href="https://sonarcloud.io/summary/new_code?id=kotykua_Potik"><img src="https://sonarcloud.io/api/project_badges/measure?project=kotykua_Potik&metric=sqale_rating" alt="Maintainability Rating"/></a>
 </p>
 
 <p align="center">
