@@ -10,12 +10,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn default_start_now() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Settings {
     pub directory: PathBuf,
     pub connections: u8,
     #[serde(default)]
     pub max_speed_kib: u32,
+    #[serde(default)]
+    pub default_user_agent: String,
+    #[serde(default = "default_start_now")]
+    pub start_now: bool,
+    #[serde(default)]
+    pub auto_resume: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +35,9 @@ impl Default for Settings {
                 .unwrap_or_else(|| glib::home_dir().join("Downloads")),
             connections: default_connections(),
             max_speed_kib: 0,
+            default_user_agent: String::new(),
+            start_now: default_start_now(),
+            auto_resume: false,
         }
     }
 }
@@ -57,6 +70,9 @@ impl Settings {
     fn validate(&self) -> Result<(), Box<dyn Error>> {
         download_directory(&self.directory)?;
         validate_connections(self.connections)?;
+        if self.default_user_agent.chars().any(char::is_control) {
+            return Err("User-Agent не може містити керівних символів.".into());
+        }
         Ok(())
     }
 }

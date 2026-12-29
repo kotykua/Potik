@@ -114,7 +114,7 @@ The compiled binary will be located in `target/release/`.
 5. Have a partial file? Enable **"Resume existing file"** and provide its exact name — Potik will verify it and continue from where it left off.
 6. Manage tasks from the list: pause, resume, retry, or open the file/folder.
 
-Default download folder, connection count, and speed limits can be configured in **Settings**.
+Default download folder, connection count, speed limits, default `User-Agent`, and the default “start immediately” / “auto-resume” behaviour can be configured in **Settings**.
 
 ## How It Works
 

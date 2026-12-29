@@ -28,6 +28,37 @@ pub(super) fn show_settings_dialog(window: &adw::ApplicationWindow, view: &Rc<Vi
     let (speed_row, speed) = speed_field("Типовий ліміт швидкості, КіБ/с", defaults.max_speed_kib);
     form.append(&speed_row);
 
+    let user_agent = gtk::Entry::builder()
+        .placeholder_text("Стандартний заголовок aria2")
+        .text(&defaults.default_user_agent)
+        .build();
+    let user_agent_field = field("Типовий User-Agent", &user_agent);
+    let ua_hint = label(
+        "Порожнє поле — використовуватиметься стандартний заголовок aria2.",
+        "dim-label",
+    );
+    ua_hint.add_css_class("caption");
+    ua_hint.set_wrap(true);
+    user_agent_field.append(&ua_hint);
+    form.append(&user_agent_field);
+
+    let options = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .build();
+    options.add_css_class("boxed-list");
+    let start_now = adw::SwitchRow::builder()
+        .title("Почати завантаження одразу")
+        .active(defaults.start_now)
+        .build();
+    let auto_resume = adw::SwitchRow::builder()
+        .title("Автодокачування наявних файлів")
+        .subtitle("Продовжувати недокачані файли з однаковою назвою в цільовій папці")
+        .active(defaults.auto_resume)
+        .build();
+    options.append(&start_now);
+    options.append(&auto_resume);
+    form.append(&options);
+
     let problem = label("", "error");
     problem.set_wrap(true);
     problem.set_visible(false);
@@ -41,6 +72,12 @@ pub(super) fn show_settings_dialog(window: &adw::ApplicationWindow, view: &Rc<Vi
         #[weak]
         speed,
         #[weak]
+        user_agent,
+        #[weak]
+        start_now,
+        #[weak]
+        auto_resume,
+        #[weak]
         problem,
         #[weak]
         view,
@@ -53,6 +90,9 @@ pub(super) fn show_settings_dialog(window: &adw::ApplicationWindow, view: &Rc<Vi
                 directory: directory.borrow().clone(),
                 connections: connections.value_as_int() as u8,
                 max_speed_kib: speed.value() as u32,
+                default_user_agent: user_agent.text().trim().to_owned(),
+                start_now: start_now.is_active(),
+                auto_resume: auto_resume.is_active(),
             };
             match settings.save(&view.settings_dir) {
                 Ok(()) => {
@@ -165,7 +205,7 @@ pub(super) fn show_add_dialog(window: &adw::ApplicationWindow, view: &Rc<View>) 
     form.append(&speed_row);
     let start_now = adw::SwitchRow::builder()
         .title("Почати одразу")
-        .active(true)
+        .active(defaults.start_now)
         .build();
     let options = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
@@ -185,7 +225,10 @@ pub(super) fn show_add_dialog(window: &adw::ApplicationWindow, view: &Rc<View>) 
     mirror_help.add_css_class("caption");
     mirror_field.append(&mirror_help);
     network_fields.append(&mirror_field);
-    let http = Rc::new(HttpFields::new(&network_fields));
+    let http = Rc::new(HttpFields::new(
+        &network_fields,
+        &defaults.default_user_agent,
+    ));
     let network = gtk::Expander::builder()
         .label("Параметри з’єднання (необов’язково)")
         .child(&network_fields)
@@ -322,7 +365,7 @@ pub(super) fn show_add_dialog(window: &adw::ApplicationWindow, view: &Rc<View>) 
                     };
                     spec.resume_existing(length)
                 } else {
-                    Ok(spec)
+                    Ok(spec.with_auto_resume(defaults.auto_resume))
                 }
             });
             match spec {
@@ -407,13 +450,26 @@ struct HttpFields {
 }
 
 impl HttpFields {
-    fn new(form: &gtk::Box) -> Self {
-        let user_agent = gtk::Entry::new();
+    fn new(form: &gtk::Box, default_user_agent: &str) -> Self {
+        let user_agent = gtk::Entry::builder()
+            .placeholder_text("Стандартний заголовок aria2")
+            .build();
+        if !default_user_agent.is_empty() {
+            user_agent.set_text(default_user_agent);
+        }
         let referer = gtk::Entry::builder()
             .placeholder_text("https://…")
             .input_purpose(gtk::InputPurpose::Url)
             .build();
-        form.append(&field("User-Agent", &user_agent));
+        let user_agent_field = field("User-Agent", &user_agent);
+        let ua_hint = label(
+            "Підставлено типовий User-Agent з Налаштувань; порожнє поле — стандартний заголовок aria2.",
+            "dim-label",
+        );
+        ua_hint.add_css_class("caption");
+        ua_hint.set_wrap(true);
+        user_agent_field.append(&ua_hint);
+        form.append(&user_agent_field);
         form.append(&field("Сторінка завантаження (Referer)", &referer));
         let (username, password) = login_fields(form);
         Self {

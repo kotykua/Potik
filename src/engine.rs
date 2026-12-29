@@ -68,6 +68,8 @@ pub struct Spec {
     max_speed_kib: u32,
     #[serde(default)]
     range_unavailable: bool,
+    #[serde(default)]
+    auto_resume: bool,
     #[serde(default, skip_serializing_if = "HttpOptions::is_empty")]
     http: HttpOptions,
     #[serde(default)]
@@ -109,8 +111,14 @@ impl Spec {
             http: HttpOptions::default(),
             needs_login: false,
             resume: None,
+            auto_resume: false,
             checks: Checks::default(),
         })
+    }
+
+    pub fn with_auto_resume(mut self, enabled: bool) -> Self {
+        self.auto_resume = enabled;
+        self
     }
 
     pub fn resume_existing(mut self, remote_length: u64) -> Result<Self> {
@@ -554,7 +562,7 @@ impl Backend {
         if !spec.http.referer.is_empty() {
             options["referer"] = json!(spec.http.referer);
         }
-        if spec.resume.is_some() {
+        if spec.resume.is_some() || spec.auto_resume {
             options["continue"] = json!("true");
             options["always-resume"] = json!("true");
             options["auto-file-renaming"] = json!("false");
@@ -716,6 +724,7 @@ impl Backend {
                         http: HttpOptions::default(),
                         needs_login: false,
                         resume: None,
+                        auto_resume: false,
                         checks: Checks::default(),
                         connections: self
                             .aria
