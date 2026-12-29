@@ -140,7 +140,7 @@ jobs:
           mkdir -p tools
           arch="${{ matrix.arch }}"
 
-          curl -fL --retry 3 -o tools/appimagetool.AppImage \
+          curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o tools/appimagetool.AppImage \
             "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${arch}.AppImage"
           chmod 755 tools/appimagetool.AppImage
           # розпаковуємо, щоб не залежати від FUSE на раннері
@@ -148,7 +148,7 @@ jobs:
 
           # legacy-runtime у двох варіантах: під libfuse2 і під libfuse3
           for flavor in fuse2 fuse3; do
-            curl -fL --retry 3 -o "tools/runtime-${flavor}" \
+            curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o "tools/runtime-${flavor}" \
               "https://github.com/AppImage/type2-runtime/releases/download/old/runtime-${flavor}-${arch}"
           done
 

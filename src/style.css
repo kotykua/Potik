@@ -1,7 +1,3 @@
-@define-color potik_iris #7863dc;
-@define-color potik_mint #2e9a69;
-@define-color potik_coral #da5265;
-
 .navigation-pane {
     background-color: @sidebar_bg_color;
     padding: 22px 12px;
@@ -18,19 +14,19 @@
     background-color: transparent;
 }
 
-.navigation-list row {
+.navigation-list .navigation-row {
     padding: 9px 10px;
     margin-bottom: 3px;
     border-radius: 9px;
 }
 
-.navigation-list row:selected {
-    background-color: alpha(@potik_iris, 0.20);
+.navigation-list .navigation-row.selected {
+    background-color: rgba(120, 99, 220, 0.20);
     color: @window_fg_color;
 }
 
-.navigation-list row:selected image {
-    color: @potik_iris;
+.navigation-list .navigation-row.selected image {
+    color: #7863dc;
 }
 
 .navigation-count {
@@ -66,19 +62,15 @@
 }
 
 .file-icon {
-    background-color: alpha(@potik_iris, 0.15);
-    color: @potik_iris;
+    background-color: rgba(120, 99, 220, 0.15);
+    color: #7863dc;
     border-radius: 12px;
     min-width: 39px;
     min-height: 39px;
 }
 
-.transfer-progress trough {
-    min-height: 5px;
-}
-
 .transfer-progress progress {
-    background-color: @potik_iris;
+    background-color: #7863dc;
     min-height: 5px;
 }
 
@@ -90,7 +82,7 @@
 }
 
 .status-badge.in-progress {
-    background-color: alpha(@potik_iris, 0.20);
+    background-color: rgba(120, 99, 220, 0.20);
 }
 
 .status-badge.pending {
@@ -98,11 +90,11 @@
 }
 
 .status-badge.complete {
-    background-color: alpha(@potik_mint, 0.22);
+    background-color: rgba(46, 154, 105, 0.22);
 }
 
 .status-badge.failed {
-    background-color: alpha(@potik_coral, 0.22);
+    background-color: rgba(218, 82, 101, 0.22);
 }
 
 .footer {
@@ -138,6 +130,6 @@ button.potik-primary:active {
 }
 
 button.potik-primary:disabled {
-    background-color: alpha(@potik_iris, 0.24);
+    background-color: rgba(120, 99, 220, 0.24);
     color: alpha(@window_fg_color, 0.55);
 }

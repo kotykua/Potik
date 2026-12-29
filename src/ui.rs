@@ -213,13 +213,16 @@ fn build_window(
     let counts: Vec<_> = Filter::ITEMS
         .iter()
         .map(|filter| {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let row = gtk::ListBoxRow::new();
+            row.add_css_class("navigation-row");
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let title = label(filter.title(), "navigation-label");
             title.set_hexpand(true);
             let count = label("0", "navigation-count");
-            row.append(&image(filter.icon(), 16));
-            row.append(&title);
-            row.append(&count);
+            content.append(&image(filter.icon(), 16));
+            content.append(&title);
+            content.append(&count);
+            row.set_child(Some(&content));
             filters.append(&row);
             count
         })
@@ -350,13 +353,21 @@ fn build_window(
         view,
         move |_, _| show_settings_dialog(&window, &view)
     ));
+    let selected_row = Rc::new(RefCell::new(None::<gtk::ListBoxRow>));
     filters.connect_row_selected(glib::clone!(
         #[weak]
         split,
         #[weak]
         view,
+        #[strong]
+        selected_row,
         move |_, row| {
+            if let Some(previous) = selected_row.borrow_mut().take() {
+                previous.remove_css_class("selected");
+            }
             if let Some(row) = row {
+                row.add_css_class("selected");
+                *selected_row.borrow_mut() = Some(row.clone());
                 view.filter.set(Filter::ITEMS[row.index() as usize]);
                 view.render();
                 if split.is_collapsed() {
@@ -365,6 +376,10 @@ fn build_window(
             }
         }
     ));
+    if let Some(row) = filters.selected_row() {
+        row.add_css_class("selected");
+        *selected_row.borrow_mut() = Some(row);
+    }
     view.add.connect_activate(glib::clone!(
         #[weak]
         window,
