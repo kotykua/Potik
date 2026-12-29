@@ -138,10 +138,8 @@ fn build_window(
     window.add_action(&preferences);
 
     let header = adw::HeaderBar::builder().show_title(false).build();
-    let logo = image(APP_ID, 29);
     let brand = gtk::Box::new(gtk::Orientation::Horizontal, 9);
     brand.set_margin_start(7);
-    brand.append(&logo);
     brand.append(&label("Потік", "heading"));
     header.pack_start(&brand);
 
