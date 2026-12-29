@@ -1,16 +1,16 @@
 <p align="center">
-  <img src="packaging/io.github.kotykua.Potik.png" alt="Логотип Potik" width="140"/>
+  <img src="packaging/io.github.kotykua.Potik.png" alt="Potik logo" width="140"/>
 </p>
 
-<h1 align="center">Potik · Потік</h1>
+<h1 align="center">Potik · Flow</h1>
 
 <p align="center">
-  <b>Швидкий та охайний менеджер завантажень для Linux</b><br/>
-  GTK 4.10+ / libadwaita · Rust · рушій aria2
+  <b>A fast and tidy download manager for Linux</b><br/>
+  GTK 4.10+ / libadwaita · Rust · aria2 engine
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="Ліцензія Apache 2.0"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="Apache 2.0 License"/></a>
   <img src="https://img.shields.io/badge/Rust-1.92%2B-dea584?style=flat-square&logo=rust&logoColor=white" alt="Rust"/>
   <img src="https://img.shields.io/badge/GTK-4.10%2B-4a86cf?style=flat-square&logo=gtk&logoColor=white" alt="GTK 4.10+"/>
   <img src="https://img.shields.io/badge/libadwaita-1.5%2B-3584e4?style=flat-square&logo=gnome&logoColor=white" alt="libadwaita"/>
@@ -20,89 +20,81 @@
 </p>
 
 <p align="center">
-  <a href="#можливості">Можливості</a> ·
-  <a href="#встановлення">Встановлення</a> ·
-  <a href="#використання">Використання</a> ·
-  <a href="#як-це-працює">Як це працює</a> ·
-  <a href="#безпека">Безпека</a> ·
-  <a href="#ліцензія">Ліцензія</a>
+  <a href="#features">Features</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#how-it-works">How It Works</a> ·
+  <a href="#security">Security</a> ·
+  <a href="#license">License</a>
 </p>
 
 ---
 
-**Potik** (укр. *«Потік»*) - легкий графічний менеджер завантажень із нативним інтерфейсом
-GTK 4 / libadwaita та рушієм [aria2](https://aria2.github.io/). Багатоз'єднаннєві завантаження,
-дзеркала, докачування, перевірка SHA-256 і підписів GPG - усе в охайному адаптивному вікні.
-Інтерфейс повністю українською.
+**Potik** (Ukrainian for *"Flow"*) is a lightweight graphical download manager featuring a native GTK 4 / libadwaita interface and the [aria2](https://aria2.github.io/) engine. Multi-connection downloads, mirror support, resuming, SHA-256 and GPG signature verification — all within a clean, adaptive window. The user interface is entirely in Ukrainian.
 
-> Ідентифікатор застосунку: `io.github.kotykua.Potik`
+> Application ID: `io.github.kotykua.Potik`
 
-<!-- Коли буде готовий знімок екрана, додайте його сюди:
-<p align="center"><img src="packaging/screenshot.png" alt="Знімок екрана Potik" width="820"/></p>
+<!-- When a screenshot is ready, add it here:
+<p align="center"><img src="packaging/screenshot.png" alt="Potik screenshot" width="820"/></p>
 -->
 
-## Можливості
+## Features
 
-**Завантаження**
-- ⚡ До **32 з'єднань** на файл (до 16 на один сервер) - сегментоване завантаження через aria2.
-- 🪞 **Дзеркала** того самого файлу: додаткові URL пришвидшують завантаження понад ліміт одного сервера.
-- ⏸️ Пауза, продовження, повторна спроба; до **3 активних завдань** одночасно, решта - у черзі.
-- 🐢 Ліміт швидкості для кожного завдання (КіБ/с, `0` - без обмежень).
-- ♻️ **Докачування наявних часткових файлів** із перевіркою їхньої цілісності перед стартом.
+**Downloads**
+- ⚡ Up to **32 connections** per file (up to 16 per server) — segmented downloading via aria2.
+- 🪞 **Mirrors** for the same file: additional URLs accelerate downloads beyond a single server's limit.
+- ⏸️ Pause, resume, and retry; up to **3 active tasks** simultaneously, with the rest queued.
+- 🐢 Speed limit per task (KiB/s, `0` for unlimited).
+- ♻️ **Resume existing partial files** with integrity verification before starting.
 
-**Мережа**
-- 🔐 HTTP Basic-авторизація в окремих полях - облікові дані не «зашиті» в посилання.
-- 🎭 Власні `User-Agent` і `Referer` для кожного завантаження.
-- 🧭 Автоматична перевірка посилання перед додаванням: підтримка `Range` (докачування)
-  та попередження, якщо це схоже на HTML-сторінку, а не прямий файл.
-- 📡 Стан «Очікування з'єднання» при зникненні мережі - без хибних швидкостей і прогресу.
+**Network**
+- 🔐 HTTP Basic authentication in dedicated fields — credentials are not embedded in the URL.
+- 🎭 Custom `User-Agent` and `Referer` for each download.
+- 🧭 Automatic link probing before adding: checks `Range` support (resumability) and warns if the target resembles an HTML page rather than a direct file.
+- 📡 "Waiting for connection" state when the network drops — preventing false speeds and progress spikes.
 
-**Цілісність файлів**
-- #️⃣ Перевірка **SHA-256** після завершення завантаження.
-- ✍️ Перевірка відокремленого підпису **GPG/PGP** із показом відбитка ключа.
-  Ключі шукаються лише у локальній зв'язці - без автоматичного завантаження з мережі.
+**File Integrity**
+- #️⃣ **SHA-256** verification upon download completion.
+- ✍️ Detached **GPG/PGP** signature verification with key fingerprint display. Keys are searched only in the local keyring — no automatic network fetching.
 
-**Надійність**
-- 💾 Черга переживає перезапуск застосунку: метадані та сесія aria2 зберігаються атомарно.
-- 🧷 Контрольні точки карти шматків `.aria2` кожні ~2 секунди з `fsync` -
-  навіть після аварійного завершення докачування не починається з нуля.
-- 🧩 Автоматичне відновлення завдань, які aria2 встигла зберегти раніше за застосунок.
+**Reliability**
+- 💾 The queue survives application restarts: metadata and the aria2 session are saved atomically.
+- 🧷 Chunk map checkpoints (`.aria2`) every ~2 seconds with `fsync` — ensuring downloads do not start from scratch even after a crash.
+- 🧩 Automatic recovery of tasks that aria2 had already saved prior to the application's state.
 
-**Інтерфейс**
-- 🎨 Нативний GTK 4 + libadwaita, адаптивне компонування для вузьких вікон.
-- 🗂️ Фільтри з лічильниками: *Усі · Активні · Черга · Завершені · Помилки*.
-- ⌨️ <kbd>Ctrl</kbd>+<kbd>N</kbd> - нове завантаження; вставлення URL з буфера одним кліком.
-- 📂 Відкриття готового файлу або показ у папці прямо зі списку.
+**Interface**
+- 🎨 Native GTK 4 + libadwaita, with adaptive layouts for narrow windows.
+- 🗂️ Filters with counters: *All · Active · Queued · Completed · Errors*.
+- ⌨️ <kbd>Ctrl</kbd>+<kbd>N</kbd> for a new download; paste URLs from the clipboard with a single click.
+- 📂 Open the finished file or reveal it in the file manager directly from the list.
 
-## Встановлення
+## Installation
 
-### Залежності
+### Dependencies
 
-Під час роботи потрібна команда `aria2c` (пакунок `aria2`), а для перевірки підписів - `gpg`
-(необов'язково). Для збірки: Rust **1.92+**, GTK **4.10+** та свіжі GTK 4 / libadwaita з пакунків дистрибутива.
+Runtime requires the `aria2c` command (`aria2` package), and `gpg` for signature verification (optional). For building: Rust **1.92+**, GTK **4.10+**, and up-to-date GTK 4 / libadwaita packages from your distribution.
 
 **Arch Linux / Manjaro**
 ```bash
 sudo pacman -S --needed aria2 gtk4 libadwaita glib2-devel rust
-sudo pacman -S --needed gnupg        # необов'язково, для підписів GPG/PGP
+sudo pacman -S --needed gnupg        # optional, for GPG/PGP signatures
 ```
 
 **Fedora**
 ```bash
 sudo dnf install aria2 gtk4-devel libadwaita-devel glib2-devel cargo
-sudo dnf install gnupg2              # необов'язково
+sudo dnf install gnupg2              # optional
 ```
 
 **Debian / Ubuntu**
 ```bash
 sudo apt install aria2 libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin cargo
-sudo apt install gnupg               # необов'язково
+sudo apt install gnupg               # optional
 ```
 
-> 💡 Потік використовує нові API GTK/libadwaita, тож на LTS-дистрибутивах пакунки
-> можуть бути застарими - краще брати свіжі версії (Arch, Fedora тощо).
+> 💡 Potik uses newer GTK/libadwaita APIs, so packages on LTS distributions may be outdated. Rolling release or newer distributions (Arch, Fedora, etc.) are recommended.
 
-### Збірка з коду
+### Building from Source
 
 ```bash
 git clone https://github.com/kotykua/Potik.git
@@ -111,90 +103,83 @@ cargo build --release
 cargo run --release
 ```
 
-Готовий виконуваний файл з'явиться в `target/release/`.
+The compiled binary will be located in `target/release/`.
 
-## Використання
+## Usage
 
-1. Натисніть **«Додати URL»** (або <kbd>Ctrl</kbd>+<kbd>N</kbd>) і вставте посилання.
-   Потік одразу перевірить, чи підтримує сервер докачування, і попередить про непряме посилання.
-2. За потреби вкажіть назву файлу, папку, кількість з'єднань і ліміт швидкості.
-3. Розгорніть **«Параметри з'єднання»**, щоб додати дзеркала, `User-Agent`, `Referer`
-   або дані HTTP-авторизації.
-4. Розгорніть **«Перевірка файлу»**, щоб задати SHA-256 або файл підпису `.sig`/`.asc`.
-5. Маєте частковий файл? Увімкніть **«Докачати наявний файл»** і вкажіть його точну назву -
-   Потік перевірить файл і продовжить із місця зупинки.
-6. Керуйте завданнями зі списку: пауза, продовження, повтор, відкриття файлу чи папки.
+1. Click **"Add URL"** (or press <kbd>Ctrl</kbd>+<kbd>N</kbd>) and paste the link. Potik will immediately check if the server supports resuming and warn about indirect links.
+2. If needed, specify the filename, destination folder, number of connections, and speed limit.
+3. Expand **"Connection Options"** to add mirrors, `User-Agent`, `Referer`, or HTTP authentication credentials.
+4. Expand **"File Verification"** to provide a SHA-256 hash or a `.sig`/`.asc` signature file.
+5. Have a partial file? Enable **"Resume existing file"** and provide its exact name — Potik will verify it and continue from where it left off.
+6. Manage tasks from the list: pause, resume, retry, or open the file/folder.
 
-Типову папку, кількість з'єднань і ліміт швидкості можна задати в **Налаштуваннях**.
+Default download folder, connection count, and speed limits can be configured in **Settings**.
 
-## Як це працює
+## How It Works
 
-Інтерфейс ніколи не блокується: уся робота з мережею та диском відбувається у воркері,
-а UI обмінюється з ним повідомленнями через канали.
+The interface never blocks: all network and disk operations occur in a worker thread, while the UI communicates with it via message channels.
 
 ```text
 ┌────────────────┐   mpsc    ┌────────────────┐  JSON-RPC  ┌────────────────┐
 │       UI       │ ◄───────► │     engine     │ ◄────────► │     aria2c     │
-│ GTK4/libadwaita│           │ (воркер-потік) │            │   127.0.0.1    │
+│ GTK4/libadwaita│           │ (worker thread)│            │   127.0.0.1    │
 └────────────────┘           └───────┬────────┘            └────────────────┘
                                      │
                     ┌────────────────┼────────────────┐
                     ▼                ▼                ▼
              downloads.json    checkpoints/     SHA-256 · GPG
-             queue.session     (кожні ~2 с)    (фоновий потік)
+             queue.session     (every ~2 s)    (background thread)
 ```
 
-| Модуль | Призначення |
+| Module | Purpose |
 |---|---|
-| `src/aria.rs` | Запуск і керування `aria2c`, клієнт JSON-RPC |
-| `src/engine.rs` | Черга завантажень, життєвий цикл завдань, синхронізація стану |
-| `src/checkpoint.rs` | Атомарний запис, контрольні точки `.aria2`, `fsync` |
-| `src/probe.rs` | Перевірка посилань: `Range`, тип вмісту, HTTP-параметри |
-| `src/verification.rs` | SHA-256 (ring) і перевірка підписів GPG |
-| `src/process.rs` | Анонімні файли (memfd), завершення дочірніх процесів, випадкові значення |
-| `src/settings.rs` | Налаштування застосунку |
-| `src/ui.rs`, `src/ui/dialogs.rs` | Інтерфейс та діалоги GTK 4 / libadwaita |
+| `src/aria.rs` | Spawns and manages `aria2c`, JSON-RPC client |
+| `src/engine.rs` | Download queue, task lifecycle, state synchronization |
+| `src/checkpoint.rs` | Atomic writes, `.aria2` checkpoints, `fsync` |
+| `src/probe.rs` | Link probing: `Range` support, content type, HTTP parameters |
+| `src/verification.rs` | SHA-256 (ring) and GPG signature verification |
+| `src/process.rs` | Anonymous files (memfd), child process termination, random values |
+| `src/settings.rs` | Application settings |
+| `src/ui.rs`, `src/ui/dialogs.rs` | GTK 4 / libadwaita UI and dialogs |
 
-**Де зберігаються дані**
+**Data Storage Locations**
 
-| Шлях | Вміст |
+| Path | Contents |
 |---|---|
-| `~/.local/share/potik/downloads.json` | Черга та метадані завдань |
-| `~/.local/share/potik/queue.session` | Сесія aria2 (очищена від облікових даних) |
-| `~/.local/share/potik/checkpoints/` | Копії контрольних файлів `.aria2` |
-| `~/.config/potik/settings.json` | Налаштування |
+| `~/.local/share/potik/downloads.json` | Queue and task metadata |
+| `~/.local/share/potik/queue.session` | aria2 session (sanitized of credentials) |
+| `~/.local/share/potik/checkpoints/` | Copies of `.aria2` checkpoint files |
+| `~/.config/potik/settings.json` | Application settings |
 
-## Безпека
+## Security
 
-Потік проєктувався так, щоб секрети не витікали ні в `ps`, ні на диск:
+Potik is designed to prevent secrets from leaking into `ps` output or onto disk:
 
-- 🔒 RPC aria2 слухає **лише `127.0.0.1`** на випадковому порту з випадковим токеном.
-- 🎫 Токен передається через анонімний файл у пам'яті (`memfd`) - не в аргументах процесу.
-- 🧠 Логін і пароль живуть лише в оперативній пам'яті; «сира» сесія з секретами -
-  у tmpfs (`/dev/shm`), а на диск потрапляє лише очищена версія.
-- 🗄️ Файли стану створюються з правами `0600`, теки - `0700`; записи атомарні, з `fsync`.
-- 👶 `aria2c` автоматично завершується разом із застосунком (`PR_SET_PDEATHSIG`) -
-  жодних осиротілих процесів.
-- 🚫 Лише HTTP/HTTPS: торенти, metalink і DHT вимкнені.
-- 1️⃣ Один екземпляр на чергу завдяки блокуванню `instance.lock`.
+- 🔒 The aria2 RPC server listens **only on `127.0.0.1`** on a random port with a random token.
+- 🎫 The token is passed via an anonymous memory file (`memfd`) — not in process arguments.
+- 🧠 Login and password exist only in RAM; the "raw" session containing secrets resides in tmpfs (`/dev/shm`), and only a sanitized version is written to disk.
+- 🗄️ State files are created with `0600` permissions, directories with `0700`; writes are atomic and followed by `fsync`.
+- 👶 `aria2c` automatically terminates alongside the application (`PR_SET_PDEATHSIG`) — no orphaned processes.
+- 🚫 HTTP/HTTPS only: torrents, metalink, and DHT are disabled.
+- 1️⃣ Single instance per queue enforced via `instance.lock` file locking.
 
-## Внесок
+## Contributing
 
-Відкриті [issue](https://github.com/kotykua/Potik/issues) та pull request-и вітаються!
-Перед надсиланням, будь ласка, перевірте код:
+[Issues](https://github.com/kotykua/Potik/issues) and pull requests are welcome!
+Before submitting, please check your code:
 
 ```bash
 cargo fmt --all
 cargo clippy --all-targets
 ```
 
-## Ліцензія
+## License
 
-Поширюється за умовами **Apache License, Version 2.0** - див. файл [LICENSE](LICENSE)
-або [текст ліцензії](https://www.apache.org/licenses/LICENSE-2.0).
+Distributed under the terms of the **Apache License, Version 2.0** — see the [LICENSE](LICENSE) file or the [license text](https://www.apache.org/licenses/LICENSE-2.0).
 
 ---
 
 <p align="center">
-  <sub>Створено з ❤️ на Rust · <a href="https://github.com/kotykua/Potik">github.com/kotykua/Potik</a></sub>
+  <sub>Created with ❤️ in Rust · <a href="https://github.com/kotykua/Potik">github.com/kotykua/Potik</a></sub>
 </p>
