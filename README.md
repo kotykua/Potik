@@ -6,13 +6,13 @@
 
 <p align="center">
   <b>Швидкий та охайний менеджер завантажень для Linux</b><br/>
-  GTK 4 + libadwaita · Rust · рушій aria2
+  GTK 4.10+ / libadwaita · Rust · рушій aria2
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="Ліцензія Apache 2.0"/></a>
-  <img src="https://img.shields.io/badge/Rust-1.88%2B-dea584?style=flat-square&logo=rust&logoColor=white" alt="Rust"/>
-  <img src="https://img.shields.io/badge/GTK-4-4a86cf?style=flat-square&logo=gtk&logoColor=white" alt="GTK 4"/>
+  <img src="https://img.shields.io/badge/Rust-1.92%2B-dea584?style=flat-square&logo=rust&logoColor=white" alt="Rust"/>
+  <img src="https://img.shields.io/badge/GTK-4.10%2B-4a86cf?style=flat-square&logo=gtk&logoColor=white" alt="GTK 4.10+"/>
   <img src="https://img.shields.io/badge/libadwaita-1.5%2B-3584e4?style=flat-square&logo=gnome&logoColor=white" alt="libadwaita"/>
   <img src="https://img.shields.io/badge/platform-Linux-fcc624?style=flat-square&logo=linux&logoColor=black" alt="Linux"/>
   <a href="https://github.com/kotykua/Potik/issues"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome"/></a>
@@ -79,7 +79,7 @@ GTK 4 / libadwaita та рушієм [aria2](https://aria2.github.io/). Бага
 ### Залежності
 
 Під час роботи потрібна команда `aria2c` (пакунок `aria2`), а для перевірки підписів - `gpg`
-(необов'язково). Для збірки: Rust **1.88+** та свіжі GTK 4 / libadwaita з пакунків дистрибутива.
+(необов'язково). Для збірки: Rust **1.92+**, GTK **4.10+** та свіжі GTK 4 / libadwaita з пакунків дистрибутива.
 
 **Arch Linux / Manjaro**
 ```bash
