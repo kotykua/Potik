@@ -1,4 +1,4 @@
-use gtk::glib;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::OnceLock, time::Duration};
 use ureq::{
@@ -62,6 +62,20 @@ impl fmt::Debug for Login {
     }
 }
 
+/// Percent-encodes a URI component, leaving only unreserved characters intact.
+fn encode_uri_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
 impl Login {
     pub fn optional(username: &str, password: &str) -> Result<Option<Self>, &'static str> {
         if username.is_empty() && password.is_empty() {
@@ -77,7 +91,7 @@ impl Login {
                 .any(char::is_control)
         {
             return Err(
-                "Ім’я користувача не може містити двокрапку, а дані для входу — керівні символи.",
+                "Ім’я користувача не може містити двокрапки, а дані для входу — керівні символи.",
             );
         }
         Ok(Some(Self {
@@ -88,14 +102,17 @@ impl Login {
 
     pub fn authenticate_url(&self, url: &str) -> Option<String> {
         let (scheme, rest) = url.split_once("://")?;
-        let user = glib::Uri::escape_string(&self.username, None, false);
-        let password = glib::Uri::escape_string(&self.password, None, false);
+        let user = encode_uri_component(&self.username);
+        let password = encode_uri_component(&self.password);
         Some(format!("{scheme}://{user}:{password}@{rest}"))
     }
 
     fn header_value(&self) -> String {
         let credentials = format!("{}:{}", self.username, self.password);
-        format!("Basic {}", glib::base64_encode(credentials.as_bytes()))
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes())
+        )
     }
 }
 

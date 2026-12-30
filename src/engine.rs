@@ -1,17 +1,17 @@
 use crate::aria::Aria;
 use crate::checkpoint::{Checkpoints, sync_download, write_atomic};
+use crate::platform::{create_dir_all, create_file_private};
 use crate::probe::{HttpOptions, Login, RangeSupport};
 use crate::process::random_hex;
 use crate::verification::{self, Checks, Report};
-use gtk::glib;
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     error::Error,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
@@ -77,7 +77,7 @@ pub struct Spec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     resume: Option<ExistingFile>,
     #[serde(default, skip_serializing_if = "Checks::is_empty")]
-    checks: Checks,
+    pub checks: Checks,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -132,11 +132,6 @@ impl Spec {
         Ok(self)
     }
 
-    pub fn with_sha256(mut self, value: &str) -> Result<Self> {
-        self.checks.sha256 = verification::sha256_value(value)?;
-        Ok(self)
-    }
-
     pub fn with_options(
         mut self,
         mirrors: &str,
@@ -179,10 +174,12 @@ pub fn validate_url(url: &str) -> std::result::Result<(), &'static str> {
         return Err("Вставте HTTP або HTTPS-посилання без пробілів.");
     }
     let invalid = "Вставте дійсне HTTP або HTTPS-посилання.";
-    let uri = glib::Uri::parse(url, glib::UriFlags::NONE).map_err(|_| invalid)?;
-    if !matches!(uri.scheme().as_str(), "http" | "https")
-        || uri.host().is_none_or(|host| host.is_empty())
-    {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .ok_or(invalid)?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if rest[..end].is_empty() {
         return Err(invalid);
     }
     Ok(())
@@ -250,11 +247,14 @@ impl Download {
     }
 
     pub fn host(&self) -> String {
-        glib::Uri::parse(&self.spec.url, glib::UriFlags::NONE)
-            .ok()
-            .and_then(|uri| uri.host())
-            .map(|host| host.to_string())
-            .unwrap_or_default()
+        let rest = self
+            .spec
+            .url
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or_default();
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        rest[..end].to_string()
     }
 }
 
@@ -359,31 +359,17 @@ struct Backend {
 
 impl Backend {
     fn start(dir: &Path) -> Result<Self> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        let lock = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(dir.join("instance.lock"))?;
-        lock.try_lock().map_err(|error| match error {
-            std::fs::TryLockError::WouldBlock => "Потік уже працює з цією чергою.".into(),
-            std::fs::TryLockError::Error(error) => format!("Не вдалося заблокувати чергу. {error}"),
-        })?;
+        create_dir_all(dir)?;
+        let lock = create_file_private(&dir.join("instance.lock"))?;
+        lock.try_lock_exclusive()
+            .map_err(|_| "Потік уже працює з цією чергою.")?;
         let downloads = match fs::read(dir.join("downloads.json")) {
             Ok(data) => serde_json::from_slice(&data)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
             Err(error) => return Err(error.into()),
         };
         let session = dir.join("queue.session");
-        OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&session)?;
+        create_file_private(&session)?;
         let checkpoints = Checkpoints::new(dir)?;
         checkpoints.restore(&downloads);
 

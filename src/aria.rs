@@ -1,15 +1,11 @@
-use crate::process::{anonymous_file, random_hex, stop_with_parent};
+use crate::process::{random_hex, stop_with_parent};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     error::Error,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Write},
     net::TcpListener,
-    os::{
-        fd::AsRawFd,
-        unix::fs::{DirBuilderExt, OpenOptionsExt},
-    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -101,30 +97,39 @@ impl Rpc {
     }
 }
 
-pub(crate) struct Aria {
-    child: Child,
-    pub(crate) rpc: Rpc,
-    session: RuntimeSession,
-    ready: bool,
+/// A temporary file holding the aria2 RPC configuration.
+pub(crate) struct RpcConfig {
+    path: PathBuf,
+}
+
+impl RpcConfig {
+    fn new(secret: &str) -> io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("potik-aria2-{}.conf", random_hex::<8>()?));
+        let mut file = create_conf(&path)?;
+        writeln!(file, "rpc-secret={secret}")?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for RpcConfig {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 struct RuntimeSession(PathBuf);
 
 impl RuntimeSession {
     fn new() -> io::Result<Self> {
-        let directory = Path::new("/dev/shm").join(format!("potik-{}", random_hex::<12>()?));
-        fs::DirBuilder::new().mode(0o700).create(&directory)?;
-        let session = Self(directory);
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(session.path())?;
+        let directory = std::env::temp_dir().join(format!("potik-{}", random_hex::<12>()?));
+        crate::platform::create_dir_all(&directory)?;
+        let session = Self(directory.join("queue.session"));
+        File::options().append(true).open(session.path())?;
         Ok(session)
     }
 
-    fn path(&self) -> PathBuf {
-        self.0.join("queue.session")
+    fn path(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -134,12 +139,19 @@ impl Drop for RuntimeSession {
     }
 }
 
+pub(crate) struct Aria {
+    child: Child,
+    pub(crate) rpc: Rpc,
+    session: RuntimeSession,
+    ready: bool,
+}
+
 impl Aria {
     pub(crate) fn start(session: &Path, connections: u8) -> Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let secret = random_hex::<32>()?;
-        let config = rpc_config(&secret)?;
+        let config = RpcConfig::new(&secret)?;
         let runtime_session = RuntimeSession::new()?;
         let mut command = Command::new("aria2c");
         command
@@ -167,7 +179,7 @@ impl Aria {
             ])
             .arg(format!("--split={connections}"))
             .arg(format!("--max-connection-per-server={connections}"))
-            .arg(format!("--conf-path=/proc/self/fd/{}", config.as_raw_fd()))
+            .arg(format!("--conf-path={}", config.path.display()))
             .arg(format!("--rpc-listen-port={port}"))
             .arg("--input-file")
             .arg(session)
@@ -190,7 +202,6 @@ impl Aria {
             session: runtime_session,
             ready: false,
         };
-        drop(config);
 
         let deadline = Instant::now() + Duration::from_secs(4);
         while Instant::now() < deadline {
@@ -207,7 +218,7 @@ impl Aria {
     }
 
     pub(crate) fn session_path(&self) -> PathBuf {
-        self.session.path()
+        self.session.path().to_path_buf()
     }
 
     pub(crate) fn stop(&mut self) {
@@ -236,8 +247,6 @@ impl Drop for Aria {
     }
 }
 
-fn rpc_config(secret: &str) -> io::Result<File> {
-    let mut file = anonymous_file(c"potik-aria2", 0)?;
-    writeln!(file, "rpc-secret={secret}")?;
-    Ok(file)
+fn create_conf(path: &Path) -> io::Result<File> {
+    crate::platform::create_file_private(path)
 }

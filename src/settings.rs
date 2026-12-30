@@ -1,8 +1,5 @@
 use crate::engine::{default_connections, download_directory, validate_connections};
-use gtk::{
-    gio::{self, prelude::*},
-    glib,
-};
+use crate::platform::{create_dir_all, write_all};
 use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
@@ -30,9 +27,12 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        let directory = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Downloads");
         Self {
-            directory: glib::user_special_dir(glib::UserDirectory::Downloads)
-                .unwrap_or_else(|| glib::home_dir().join("Downloads")),
+            directory,
             connections: default_connections(),
             max_speed_kib: 0,
             default_user_agent: String::new(),
@@ -56,13 +56,10 @@ impl Settings {
 
     pub fn save(&self, dir: &Path) -> Result<(), Box<dyn Error>> {
         self.validate()?;
-        fs::create_dir_all(dir)?;
-        gio::File::for_path(dir.join("settings.json")).replace_contents(
+        create_dir_all(dir)?;
+        write_all(
+            &dir.join("settings.json"),
             &serde_json::to_vec_pretty(self)?,
-            None,
-            false,
-            gio::FileCreateFlags::PRIVATE,
-            gio::Cancellable::NONE,
         )?;
         Ok(())
     }

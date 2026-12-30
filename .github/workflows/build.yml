@@ -14,24 +14,33 @@ env:
 
 jobs:
   check:
-    name: Build & Test
-    runs-on: ubuntu-24.04
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Install system dependencies
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libgtk-4-dev \
-            libadwaita-1-dev \
-            libglib2.0-dev-bin \
             aria2 \
             gnupg
+
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install aria2 gnupg
+
+      - name: Install system dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: choco install -y aria2 gnupg
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
@@ -48,7 +57,7 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --all-features --locked -- -D warnings
 
-      - name: Build (release, етап codegen)
+      - name: Build (release)
         run: cargo build --release --all-targets --locked --verbose
 
       - name: Run tests (unit + integration + doc)

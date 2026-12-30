@@ -1,20 +1,22 @@
-use std::{
-    ffi::CStr,
-    fs::File,
-    io::{self, Read},
-    os::{fd::FromRawFd, unix::process::CommandExt},
-    process::Command,
-};
+use std::{io, process::Command};
 
-pub(crate) fn anonymous_file(name: &CStr, flags: libc::c_uint) -> io::Result<File> {
-    let fd = unsafe { libc::memfd_create(name.as_ptr(), flags) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { File::from_raw_fd(fd) })
+pub(crate) fn random_hex<const N: usize>() -> io::Result<String> {
+    use ring::rand::SecureRandom;
+    let mut bytes = [0u8; N];
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(bytes
+        .into_iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
+/// Asks the operating system to terminate the child when the parent dies.
+/// Only effective on Unix; on other platforms aria2c is shut down explicitly.
+#[cfg(unix)]
 pub(crate) fn stop_with_parent(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
     let parent = std::process::id() as libc::pid_t;
     unsafe {
         command.pre_exec(move || {
@@ -29,11 +31,5 @@ pub(crate) fn stop_with_parent(command: &mut Command) {
     }
 }
 
-pub(crate) fn random_hex<const N: usize>() -> io::Result<String> {
-    let mut bytes = [0u8; N];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes
-        .into_iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
+#[cfg(not(unix))]
+pub(crate) fn stop_with_parent(_command: &mut Command) {}

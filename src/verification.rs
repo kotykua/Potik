@@ -1,11 +1,9 @@
-use crate::process::{anonymous_file, stop_with_parent};
-use gtk::glib;
+use crate::process::stop_with_parent;
 use ring::digest;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Seek, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    fs::File,
+    io::{self, Read, Write},
     path::Path,
     process::{Command, Stdio},
     sync::Arc,
@@ -77,10 +75,7 @@ pub fn sha256_value(value: &str) -> Result<Option<String>, &'static str> {
 }
 
 pub fn read_signature(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)?;
+    let file = std::fs::OpenOptions::new().read(true).open(path)?;
     if !file.metadata()?.is_file() {
         return Err("Виберіть звичайний файл підпису GPG/PGP.".into());
     }
@@ -112,20 +107,14 @@ fn check_sha256(path: &Path, expected: &str) -> io::Result<bool> {
     Ok(actual.eq_ignore_ascii_case(expected))
 }
 
+/// Pipes the signature via stdin to `gpg --verify`.
 fn check_signature(path: &Path, signature: &[u8]) -> Result<String, String> {
     let start_error = |error: io::Error| format!("Не вдалося перевірити підпис GPG/PGP. {error}");
-    let mut input = anonymous_file(c"potik-signature", libc::MFD_CLOEXEC).map_err(start_error)?;
-    input.write_all(signature).map_err(start_error)?;
-    input.rewind().map_err(start_error)?;
     let mut command = Command::new("gpg");
     command.arg("--no-options");
     if std::env::var_os("FLATPAK_ID").is_some() {
-        let home = glib::user_data_dir().join("potik/gnupg");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&home)
-            .map_err(start_error)?;
+        let home = dirs::data_dir().unwrap_or_default().join("potik/gnupg");
+        crate::platform::create_dir_all(&home).map_err(start_error)?;
         command.arg("--homedir").arg(home);
     }
     command
@@ -143,16 +132,27 @@ fn check_signature(path: &Path, signature: &[u8]) -> Result<String, String> {
             "-",
         ])
         .arg(path)
-        .stdin(Stdio::from(input))
+        .stdin(Stdio::piped())
         .stderr(Stdio::null());
     stop_with_parent(&mut command);
-    let output = command.output().map_err(|error| {
+    let mut child = command.spawn().map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             "Для перевірки підпису GPG/PGP потрібна команда gpg (GnuPG).".into()
         } else {
             start_error(error)
         }
     })?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| start_error(io::Error::other("не вдалося відкрити stdin gpg")))?;
+    let signature = signature.to_vec();
+    let write_result = std::thread::spawn(move || stdin.write_all(&signature));
+    let output = child.wait_with_output().map_err(start_error)?;
+    write_result
+        .join()
+        .map_err(|_| start_error(io::Error::other("gpg stdin")))
+        .and_then(|r| r.map_err(|e| e.to_string()))?;
 
     let mut fingerprint = None;
     let mut missing_key = false;

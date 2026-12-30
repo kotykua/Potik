@@ -1,11 +1,11 @@
 use crate::engine::{Download, control_file};
+use crate::platform::{create_dir_all, create_file_private, write_all};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     error::Error,
-    fs::{self, File, Metadata, OpenOptions},
-    io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::SystemTime,
@@ -16,9 +16,19 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Deserialize, Serialize)]
 struct SavedProgress {
     path: String,
-    inode: u64,
+    #[serde(default)]
+    modified: u64,
     length: u64,
     control: Vec<u8>,
+}
+
+fn modified_millis(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|time| time.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 pub struct Checkpoints {
@@ -29,8 +39,7 @@ pub struct Checkpoints {
 impl Checkpoints {
     pub fn new(state: &Path) -> io::Result<Self> {
         let directory = state.join("checkpoints");
-        fs::create_dir_all(&directory)?;
-        File::open(state)?.sync_all()?;
+        create_dir_all(&directory)?;
         Ok(Self {
             directory,
             saved: HashMap::new(),
@@ -54,7 +63,7 @@ impl Checkpoints {
             return Ok(());
         };
         let control_metadata = control.metadata()?;
-        let version = (control_metadata.ino(), control_metadata.modified()?);
+        let version = (control_metadata.len(), control_metadata.modified()?);
         if self.saved.get(&item.gid) == Some(&version) {
             return Ok(());
         }
@@ -68,7 +77,7 @@ impl Checkpoints {
         };
         let progress = SavedProgress {
             path: item.path.clone(),
-            inode: metadata.ino(),
+            modified: modified_millis(&metadata),
             length: metadata.len(),
             control: contents,
         };
@@ -102,13 +111,10 @@ impl Checkpoints {
         };
         let metadata = data.metadata()?;
         if progress.path == item.path
-            && metadata.ino() == progress.inode
             && metadata.len() >= progress.length
+            && (progress.modified == 0 || modified_millis(&metadata) == progress.modified)
         {
-            write_atomic(&control_file(path), |file| {
-                file.write_all(&progress.control)?;
-                Ok(())
-            })?;
+            write_all(&control_file(path), &progress.control)?;
         }
         Ok(())
     }
@@ -127,32 +133,31 @@ impl Checkpoints {
     }
 }
 
-pub fn sync_download(path: &Path) -> Result<Option<Metadata>> {
+pub fn sync_download(path: &Path) -> Result<Option<std::fs::Metadata>> {
     let Some(data) = open_if_exists(path)? else {
         return Ok(None);
     };
     let metadata = data.metadata()?;
     data.sync_all()?;
-    let parent = path
-        .parent()
-        .ok_or("Не вдалося визначити папку завантаження.")?;
-    if let Err(error) = File::open(parent)?.sync_all()
-        && !matches!(
-            error.raw_os_error(),
-            Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
-        )
+    #[cfg(unix)]
     {
-        return Err(error.into());
+        let parent = path
+            .parent()
+            .ok_or("Не вдалося визначити папку завантаження.")?;
+        if let Err(error) = File::open(parent)?.sync_all()
+            && !matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+            )
+        {
+            return Err(error.into());
+        }
     }
     Ok(Some(metadata))
 }
 
 fn open_if_exists(path: &Path) -> io::Result<Option<File>> {
-    match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    match OpenOptions::new().read(true).open(path) {
         Ok(file) if file.metadata()?.is_file() => Ok(Some(file)),
         Ok(_) => Ok(None),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -170,20 +175,17 @@ pub fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) ->
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut file = create_file_private(&tmp)?;
     let result = (|| {
         write(&mut file)?;
         file.sync_all()?;
         fs::rename(&tmp, path)?;
+        #[cfg(unix)]
         File::open(parent)?.sync_all()?;
         Ok(())
     })();
     if result.is_err() {
-        let _ = fs::remove_file(tmp);
+        let _ = fs::remove_file(&tmp);
     }
     result
 }

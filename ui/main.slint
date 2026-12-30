@@ -1,0 +1,885 @@
+import { Button, CheckBox, LineEdit, ScrollView, SpinBox } from "std-widgets.slint";
+
+export global Theme {
+    out property <color> window-bg: #f7f6f9;
+    out property <color> surface: #ffffff;
+    out property <color> sidebar: #efedf3;
+    out property <color> border: #ddd9e6;
+    out property <color> fg: #26232e;
+    out property <color> dim: #6b6779;
+    out property <color> accent: #6651cc;
+    out property <color> accent-soft: #e7e1f8;
+    out property <color> success-bg: #dcefe6;
+    out property <color> success-fg: #1e7a52;
+    out property <color> error-bg: #f7dcdf;
+    out property <color> error-fg: #b03043;
+    out property <color> pending-bg: #e6e4ec;
+    out property <color> chip-bg: #dedae8;
+}
+
+export struct DownloadItem {
+    gid: string,
+    name: string,
+    details: string,
+    badge: string,
+    badge-kind: int,
+    progress: float,
+    show-progress: bool,
+    action-glyph: string,
+    action-enabled: bool,
+    show-action: bool,
+    show-folder: bool,
+}
+
+component FilterRow inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <string> count;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 9px;
+    background: root.selected ? Theme.accent-soft : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: root.glyph;
+            vertical-alignment: center;
+            color: root.selected ? Theme.accent : Theme.dim;
+        }
+        Text {
+            text: root.label;
+            vertical-alignment: center;
+            horizontal-stretch: 1.0;
+            color: Theme.fg;
+        }
+        Rectangle {
+            width: 30px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.chip-bg;
+            Text {
+                text: root.count;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-size: 12px;
+                color: Theme.dim;
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component DownloadRow inherits Rectangle {
+    in property <DownloadItem> item;
+    callback action();
+    callback folder();
+    callback remove();
+
+    border-radius: 15px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: Theme.accent-soft;
+            Text {
+                text: "⬇";
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: Theme.accent;
+                font-size: 18px;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.item.name;
+                    font-size: 15px;
+                    font-weight: 700;
+                    color: Theme.fg;
+                    horizontal-stretch: 1.0;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: 22px;
+                    width: 180px;
+                    border-radius: 11px;
+                    background: root.item.badge-kind == 1 ? Theme.accent-soft :
+                        root.item.badge-kind == 3 ? Theme.success-bg :
+                        root.item.badge-kind == 4 ? Theme.error-bg : Theme.pending-bg;
+                    Text {
+                        text: root.item.badge;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        color: root.item.badge-kind == 1 ? Theme.accent :
+                            root.item.badge-kind == 3 ? Theme.success-fg :
+                            root.item.badge-kind == 4 ? Theme.error-fg : Theme.dim;
+                    }
+                }
+            }
+            Text {
+                text: root.item.details;
+                font-size: 13px;
+                color: Theme.dim;
+            }
+            if root.item.show-progress : Rectangle {
+                height: 5px;
+                border-radius: 3px;
+                background: Theme.accent-soft;
+                Rectangle {
+                    width: parent.width * max(0.0, min(1.0, root.item.progress));
+                    border-radius: 3px;
+                    background: root.item.progress < 0 ? Theme.accent : Theme.accent;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+            Button {
+                text: root.item.action-glyph;
+                visible: root.item.show-action;
+                enabled: root.item.action-enabled;
+                clicked => { root.action(); }
+            }
+            Button {
+                text: "📁";
+                visible: root.item.show-folder;
+                clicked => { root.folder(); }
+            }
+            Button {
+                text: "✕";
+                clicked => { root.remove(); }
+            }
+        }
+    }
+}
+
+component FormLabel inherits Text {
+    font-size: 13px;
+    color: Theme.dim;
+    horizontal-stretch: 1.0;
+}
+
+export component MainWindow inherits Window {
+    title: "Потік";
+    preferred-width: 1040px;
+    preferred-height: 660px;
+    min-width: 760px;
+    min-height: 480px;
+    background: Theme.window-bg;
+    default-font-size: 14px;
+
+    // ── list state ────────────────────────────────────────────
+    in-out property <int> filter: 0;
+    in-out property <[DownloadItem]> downloads;
+    in-out property <bool> connecting: true;
+    in-out property <bool> empty-visible: false;
+    in-out property <string> empty-title: "Завантажень ще немає";
+    in-out property <bool> empty-add-visible: false;
+    in-out property <bool> list-visible: false;
+    in-out property <bool> can-add: false;
+    in-out property <string> footer-status: "Підключення…";
+    in-out property <string> footer-speed: "";
+    in-out property <bool> show-speed: false;
+    in-out property <bool> show-reconnect: false;
+    in-out property <string> toast: "";
+
+    in-out property <string> title-all-count: "0";
+    in-out property <string> title-active-count: "0";
+    in-out property <string> title-queue-count: "0";
+    in-out property <string> title-done-count: "0";
+    in-out property <string> title-errors-count: "0";
+
+    // ── dialogs ───────────────────────────────────────────────
+    in-out property <bool> add-dialog: false;
+    in-out property <string> add-url: "";
+    in-out property <string> add-name: "";
+    in-out property <string> add-dir: "";
+    in-out property <int> add-connections: 8;
+    in-out property <int> add-speed: 0;
+    in-out property <bool> add-start-now: true;
+    in-out property <string> add-mirrors: "";
+    in-out property <string> add-user-agent: "";
+    in-out property <string> add-referer: "";
+    in-out property <string> add-username: "";
+    in-out property <string> add-password: "";
+    in-out property <string> add-sha256: "";
+    in-out property <string> add-signature-name: "";
+    in-out property <bool> add-resume: false;
+    in-out property <bool> add-resume-available: false;
+    in-out property <string> add-url-error: "";
+    in-out property <string> add-sha-error: "";
+    in-out property <string> add-link-warning: "";
+    in-out property <string> add-range-status: "";
+    in-out property <string> add-error: "";
+    in-out property <bool> add-submit-enabled: false;
+
+    in-out property <bool> settings-dialog: false;
+     in-out property <string> login-gid: "";
+    in-out property <string> add-signature-path: "";
+    in-out property <int> add-range-length: 0;
+    in-out property <string> set-dir: "";
+    in-out property <int> set-connections: 8;
+    in-out property <int> set-speed: 0;
+    in-out property <string> set-ua: "";
+    in-out property <bool> set-start-now: true;
+    in-out property <bool> set-auto-resume: false;
+    in-out property <string> set-error: "";
+
+    in-out property <bool> login-dialog: false;
+    in-out property <string> login-host: "";
+    in-out property <string> login-user: "";
+    in-out property <string> login-password: "";
+    in-out property <string> login-error: "";
+
+    in-out property <bool> confirm-dialog: false;
+    in-out property <string> confirm-name: "";
+    in-out property <string> confirm-gid: "";
+
+    // ── callbacks ─────────────────────────────────────────────
+    callback add-requested();
+    callback settings-requested();
+    callback filter-changed(int);
+    callback download-action(string);
+    callback download-folder(string);
+    callback download-remove(string);
+    callback reconnect-requested();
+    callback empty-add-requested();
+
+    callback add-cancel();
+    callback add-submit();
+    callback add-browse-dir();
+    callback add-browse-signature();
+    callback add-clear-signature();
+    callback add-url-edited();
+    callback add-sha-edited();
+
+    callback settings-cancel();
+    callback settings-submit();
+    callback settings-browse-dir();
+
+    callback login-cancel();
+    callback login-submit();
+
+    callback confirm-cancel();
+    callback confirm-remove();
+
+    // ── layout ────────────────────────────────────────────────
+    VerticalLayout {
+        spacing: 0px;
+
+        // header
+        Rectangle {
+            height: 54px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                Text {
+                    text: "Потік";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Theme.fg;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1.0; }
+                Button {
+                    text: "Додати URL";
+                    enabled: root.can-add;
+                    clicked => { root.add-requested(); }
+                }
+                Button {
+                    text: "Налаштування";
+                    clicked => { root.settings-requested(); }
+                }
+            }
+        }
+
+        // body
+        HorizontalLayout {
+            spacing: 0px;
+            vertical-stretch: 1.0;
+
+            Rectangle {
+                width: 230px;
+                background: Theme.sidebar;
+                VerticalLayout {
+                    padding-top: 16px;
+                    padding-bottom: 16px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 3px;
+                    Text {
+                        text: "Бібліотека";
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: Theme.dim;
+                    }
+                    Rectangle { height: 6px; }
+                    FilterRow {
+                        label: "Усі завантаження";
+                        glyph: "☰";
+                        count: root.title-all-count;
+                        selected: root.filter == 0;
+                        clicked => { root.filter-changed(0); }
+                    }
+                    FilterRow {
+                        label: "Активні";
+                        glyph: "↓";
+                        count: root.title-active-count;
+                        selected: root.filter == 1;
+                        clicked => { root.filter-changed(1); }
+                    }
+                    FilterRow {
+                        label: "Черга";
+                        glyph: "◷";
+                        count: root.title-queue-count;
+                        selected: root.filter == 2;
+                        clicked => { root.filter-changed(2); }
+                    }
+                    FilterRow {
+                        label: "Завершені";
+                        glyph: "✓";
+                        count: root.title-done-count;
+                        selected: root.filter == 3;
+                        clicked => { root.filter-changed(3); }
+                    }
+                    FilterRow {
+                        label: "Помилки";
+                        glyph: "!";
+                        count: root.title-errors-count;
+                        selected: root.filter == 4;
+                        clicked => { root.filter-changed(4); }
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1.0;
+                background: Theme.window-bg;
+
+                if root.empty-visible : VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Text {
+                        text: "⇩";
+                        font-size: 44px;
+                        color: Theme.accent;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.empty-title;
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.fg;
+                        horizontal-alignment: center;
+                    }
+                    Button {
+                        text: "Додати URL";
+                        visible: root.empty-add-visible;
+                        clicked => { root.empty-add-requested(); }
+                    }
+                }
+
+                if root.list-visible : ScrollView {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        for item in root.downloads : DownloadRow {
+                            item: item;
+                            action => { root.download-action(item.gid); }
+                            folder => { root.download-folder(item.gid); }
+                            remove => { root.download-remove(item.gid); }
+                        }
+                    }
+                }
+
+                // toast
+                if root.toast != "" : Rectangle {
+                    y: root.height - 70px;
+                    x: (root.width - self.width) / 2;
+                    height: 36px;
+                    width: 320px;
+                    border-radius: 10px;
+                    background: #2f2a3c;
+                    Text {
+                        text: root.toast;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // ── add dialog ──────────────────────────────
+                if root.add-dialog : Rectangle {
+                    background: rgba(20, 16, 30, 0.35);
+                    TouchArea { }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 560px;
+                                height: min(root.height - 80px, 600px);
+                                background: Theme.surface;
+                                border-radius: 16px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: "Нове завантаження";
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        color: Theme.fg;
+                                    }
+
+                                    ScrollView {
+                                        vertical-stretch: 1.0;
+                                        VerticalLayout {
+                                            spacing: 6px;
+
+                                            FormLabel { text: "Посилання"; }
+                                            LineEdit {
+                                                text <=> root.add-url;
+                                                placeholder-text: "https://…";
+                                                edited(text) => { root.add-url-edited(); }
+                                                accepted() => { if root.add-submit-enabled { root.add-submit(); } }
+                                            }
+                                            if root.add-url-error != "" : Text {
+                                                text: root.add-url-error;
+                                                font-size: 12px;
+                                                color: Theme.error-fg;
+                                            }
+                                            if root.add-link-warning != "" : Text {
+                                                text: root.add-link-warning;
+                                                font-size: 12px;
+                                                color: #9a6700;
+                                            }
+                                            if root.add-range-status != "" : Text {
+                                                text: root.add-range-status;
+                                                font-size: 12px;
+                                                color: Theme.dim;
+                                            }
+
+                                            FormLabel { text: "Назва файлу"; }
+                                            LineEdit {
+                                                text <=> root.add-name;
+                                                placeholder-text: root.add-resume ? "Точна назва часткового файлу" : "Визначити автоматично";
+                                                accepted() => { if root.add-submit-enabled { root.add-submit(); } }
+                                            }
+
+                                            FormLabel { text: "Зберегти в"; }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                LineEdit {
+                                                    text <=> root.add-dir;
+                                                    horizontal-stretch: 1.0;
+                                                }
+                                                Button {
+                                                    text: "Вибрати…";
+                                                    clicked => { root.add-browse-dir(); }
+                                                }
+                                            }
+
+                                            CheckBox {
+                                                text: "Докачати наявний файл";
+                                                checked <=> root.add-resume;
+                                                enabled: root.add-resume-available;
+                                            }
+                                            if root.add-resume : Text {
+                                                text: "Вкажіть папку й точну назву часткового файлу з цього посилання.";
+                                                font-size: 12px;
+                                                color: Theme.dim;
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 12px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1.0;
+                                                    FormLabel { text: "Кількість потоків"; }
+                                                    SpinBox {
+                                                        value <=> root.add-connections;
+                                                        minimum: 1;
+                                                        maximum: 32;
+                                                    }
+                                                }
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1.0;
+                                                    FormLabel { text: "Ліміт швидкості, КіБ/с"; }
+                                                    SpinBox {
+                                                        value <=> root.add-speed;
+                                                        minimum: 0;
+                                                        maximum: 1000000;
+                                                    }
+                                                }
+                                            }
+                                            CheckBox {
+                                                text: "Почати одразу";
+                                                checked <=> root.add-start-now;
+                                            }
+
+                                            FormLabel { text: "Дзеркала того самого файлу (посилання через пробіл)"; }
+                                            LineEdit {
+                                                text <=> root.add-mirrors;
+                                                placeholder-text: "https://…";
+                                            }
+
+                                            FormLabel { text: "User-Agent"; }
+                                            LineEdit {
+                                                text <=> root.add-user-agent;
+                                                placeholder-text: "Стандартний заголовок aria2";
+                                            }
+                                            FormLabel { text: "Сторінка завантаження (Referer)"; }
+                                            LineEdit {
+                                                text <=> root.add-referer;
+                                                placeholder-text: "https://…";
+                                            }
+                                            FormLabel { text: "Ім’я користувача (HTTP Basic)"; }
+                                            LineEdit {
+                                                text <=> root.add-username;
+                                            }
+                                            FormLabel { text: "Пароль"; }
+                                            LineEdit {
+                                                text <=> root.add-password;
+                                                input-type: password;
+                                            }
+
+                                            FormLabel { text: "SHA-256"; }
+                                            LineEdit {
+                                                text <=> root.add-sha256;
+                                                placeholder-text: "64 шістнадцяткові символи";
+                                                edited(text) => { root.add-sha-edited(); }
+                                            }
+                                            if root.add-sha-error != "" : Text {
+                                                text: root.add-sha-error;
+                                                font-size: 12px;
+                                                color: Theme.error-fg;
+                                            }
+                                            FormLabel { text: "Відокремлений підпис GPG/PGP"; }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                Button {
+                                                    text: root.add-signature-path == "" ? "Вибрати файл…" : root.add-signature-path;
+                                                    horizontal-stretch: 1.0;
+                                                    clicked => { root.add-browse-signature(); }
+                                                }
+                                                Button {
+                                                    text: "✕";
+                                                    visible: root.add-signature-path != "";
+                                                    clicked => { root.add-clear-signature(); }
+                                                }
+                                            }
+
+                                            if root.add-error != "" : Text {
+                                                text: root.add-error;
+                                                font-size: 13px;
+                                                color: Theme.error-fg;
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle { horizontal-stretch: 1.0; }
+                                        Button {
+                                            text: "Скасувати";
+                                            clicked => { root.add-cancel(); }
+                                        }
+                                        Button {
+                                            text: "Додати";
+                                            enabled: root.add-submit-enabled;
+                                            clicked => { root.add-submit(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── settings dialog ─────────────────────────
+                if root.settings-dialog : Rectangle {
+                    background: rgba(20, 16, 30, 0.35);
+                    TouchArea { }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 500px;
+                                height: min(root.height - 80px, 560px);
+                                background: Theme.surface;
+                                border-radius: 16px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: "Налаштування";
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        color: Theme.fg;
+                                    }
+
+                                    ScrollView {
+                                        vertical-stretch: 1.0;
+                                        VerticalLayout {
+                                            spacing: 6px;
+
+                                            FormLabel { text: "Типова папка завантажень"; }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                LineEdit {
+                                                    text <=> root.set-dir;
+                                                    horizontal-stretch: 1.0;
+                                                }
+                                                Button {
+                                                    text: "Вибрати…";
+                                                    clicked => { root.settings-browse-dir(); }
+                                                }
+                                            }
+
+                                            FormLabel { text: "Типова кількість потоків"; }
+                                            SpinBox {
+                                                value <=> root.set-connections;
+                                                minimum: 1;
+                                                maximum: 32;
+                                            }
+
+                                            FormLabel { text: "Типовий ліміт швидкості, КіБ/с"; }
+                                            SpinBox {
+                                                value <=> root.set-speed;
+                                                minimum: 0;
+                                                maximum: 1000000;
+                                            }
+
+                                            FormLabel { text: "Типовий User-Agent"; }
+                                            LineEdit {
+                                                text <=> root.set-ua;
+                                                placeholder-text: "Стандартний заголовок aria2";
+                                            }
+                                            Text {
+                                                text: "Порожнє поле — використовуватиметься стандартний заголовок aria2.";
+                                                font-size: 12px;
+                                                color: Theme.dim;
+                                            }
+
+                                            CheckBox {
+                                                text: "Почати завантаження одразу";
+                                                checked <=> root.set-start-now;
+                                            }
+                                            CheckBox {
+                                                text: "Автодокачування наявних файлів";
+                                                checked <=> root.set-auto-resume;
+                                            }
+                                            Text {
+                                                text: "Продовжувати недокачані файли з однаковою назвою в цільовій папці";
+                                                font-size: 12px;
+                                                color: Theme.dim;
+                                            }
+
+                                            if root.set-error != "" : Text {
+                                                text: root.set-error;
+                                                font-size: 13px;
+                                                color: Theme.error-fg;
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle { horizontal-stretch: 1.0; }
+                                        Button {
+                                            text: "Скасувати";
+                                            clicked => { root.settings-cancel(); }
+                                        }
+                                        Button {
+                                            text: "Зберегти";
+                                            clicked => { root.settings-submit(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── login dialog ────────────────────────────
+                if root.login-dialog : Rectangle {
+                    background: rgba(20, 16, 30, 0.35);
+                    TouchArea { }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 420px;
+                                background: Theme.surface;
+                                border-radius: 16px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: "HTTP-авторизація";
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        color: Theme.fg;
+                                    }
+                                    Text {
+                                        text: "Введіть дані для входу на " + root.login-host + ".";
+                                        color: Theme.dim;
+                                        wrap: TextWrap.word-wrap;
+                                    }
+                                    FormLabel { text: "Ім’я користувача"; }
+                                    LineEdit { text <=> root.login-user; }
+                                    FormLabel { text: "Пароль"; }
+                                    LineEdit {
+                                        text <=> root.login-password;
+                                        input-type: password;
+                                    }
+                                    if root.login-error != "" : Text {
+                                        text: root.login-error;
+                                        font-size: 12px;
+                                        color: Theme.error-fg;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle { horizontal-stretch: 1.0; }
+                                        Button {
+                                            text: "Скасувати";
+                                            clicked => { root.login-cancel(); }
+                                        }
+                                        Button {
+                                            text: "Продовжити";
+                                            clicked => { root.login-submit(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── confirm remove ──────────────────────────
+                if root.confirm-dialog : Rectangle {
+                    background: rgba(20, 16, 30, 0.35);
+                    TouchArea { }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 420px;
+                                background: Theme.surface;
+                                border-radius: 16px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 10px;
+                                    Text {
+                                        text: "Прибрати завантаження?";
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        color: Theme.fg;
+                                    }
+                                    Text {
+                                        text: "Потік зупинить завдання «" + root.confirm-name + "». Частково завантажений файл залишиться в папці.";
+                                        color: Theme.dim;
+                                        wrap: TextWrap.word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle { horizontal-stretch: 1.0; }
+                                        Button {
+                                            text: "Назад";
+                                            clicked => { root.confirm-cancel(); }
+                                        }
+                                        Button {
+                                            text: "Прибрати";
+                                            clicked => { root.confirm-remove(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // footer
+        Rectangle {
+            height: 42px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 8px;
+                Text {
+                    text: root.footer-status;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1.0;
+                }
+                Button {
+                    text: "Повторити";
+                    visible: root.show-reconnect;
+                    clicked => { root.reconnect-requested(); }
+                }
+                Text {
+                    text: root.footer-speed;
+                    visible: root.show-speed;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

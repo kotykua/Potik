@@ -1,4 +1,4 @@
-name: Release (Linux)
+name: Release
 
 on:
   release:
@@ -58,9 +58,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config \
-            libgtk-4-dev libadwaita-1-dev \
-            libglib2.0-dev libglib2.0-dev-bin \
+            build-essential \
             desktop-file-utils
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
@@ -117,19 +115,9 @@ jobs:
           cp packaging/io.github.kotykua.Potik.png "$appdir/usr/share/pixmaps/"
           ln -sf io.github.kotykua.Potik.png "$appdir/.DirIcon"
 
-          # власні GSettings-схеми, якщо є в packaging/
-          if compgen -G "packaging/*.gschema.xml" > /dev/null; then
-            mkdir -p "$appdir/usr/share/glib-2.0/schemas"
-            cp packaging/*.gschema.xml "$appdir/usr/share/glib-2.0/schemas/"
-            glib-compile-schemas "$appdir/usr/share/glib-2.0/schemas"
-          fi
-
           cat > "$appdir/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
-          if [ -d "$HERE/usr/share/glib-2.0/schemas" ]; then
-            export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
-          fi
           exec "$HERE/usr/bin/potik" "$@"
           EOF
           chmod 755 "$appdir/AppRun"
@@ -180,3 +168,101 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: gh release upload "$TAG" dist/*.tar.gz dist/*.AppImage dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+
+  macos:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            arch: aarch64
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ matrix.target }}
+
+      - name: cargo build --release
+        run: cargo build --release --locked --target "${{ matrix.target }}"
+
+      - name: Пакування
+        run: |
+          set -eu
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          name="potik-${tag}-${{ matrix.arch }}-macos"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/potik" "dist/$name/potik"
+          chmod 755 "dist/$name/potik"
+          for f in LICENSE README.md; do
+            if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
+          done
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - name: Залити в реліз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+
+  windows:
+    name: x86_64-pc-windows-msvc
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: x86_64-pc-windows-msvc
+
+      - name: cargo build --release
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Пакування
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.release.tag_name || inputs.tag }}"
+          $name = "potik-$tag-x86_64-windows-msvc"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/potik.exe" "dist/$name/potik.exe"
+          foreach ($f in @("LICENSE", "README.md")) {
+            if (Test-Path $f) { Copy-Item $f "dist/$name/" }
+          }
+          Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip" -Force
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content -Encoding ascii "dist/$name.zip.sha256"
+
+      - name: Залити в реліз
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.event.release.tag_name || inputs.tag }}"
+          Get-ChildItem dist -File | ForEach-Object { gh release upload $tag $_.FullName --clobber --repo "${{ github.repository }}" }

@@ -1,12 +1,16 @@
+mod app;
 mod aria;
 mod checkpoint;
 mod engine;
+mod platform;
 mod probe;
 mod process;
 mod settings;
-mod ui;
 mod verification;
 
-fn main() -> gtk::glib::ExitCode {
-    ui::run()
+fn main() {
+    if let Err(error) = app::run() {
+        eprintln!("potik: {error}");
+        std::process::exit(1);
+    }
 }
