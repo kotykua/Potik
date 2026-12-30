@@ -98,7 +98,11 @@ impl Spec {
         {
             return Err("Введіть лише назву файлу без шляху.".into());
         }
-        let base = name.split('.').next().unwrap_or(name);
+        let base = name
+            .split('.')
+            .next()
+            .unwrap_or(name)
+            .trim_end_matches(['.', ' ']);
         if RESERVED_FILE_NAMES
             .iter()
             .any(|reserved| reserved.eq_ignore_ascii_case(base))
@@ -169,8 +173,12 @@ impl Spec {
 }
 
 /// Windows reserved device names (also rejected because they break `open` on NTFS).
+/// Windows also strips trailing dots and spaces from file names (`CON .txt` -> `CON`),
+/// so both are normalised before the comparison.
 const RESERVED_FILE_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3", "LPT4",
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$",
+    "CONOUT$",
 ];
 
 pub(crate) fn url_has_login(url: &str) -> bool {
@@ -235,9 +243,11 @@ pub struct Download {
 
 impl Download {
     pub fn requires_login_for_retry(&self) -> bool {
-        self.verification.is_none()
-            && (self.error.as_deref() == Some(LOGIN_REJECTED)
-                || (self.spec.needs_login && self.spec.http.login.is_none()))
+        // A failed verification sets `verification` but also clears `http.login`
+        // once the download finished (`apply_report`); the second condition must
+        // not depend on `verification.is_none()`, or such items can never be retried.
+        (self.verification.is_none() && self.error.as_deref() == Some(LOGIN_REJECTED))
+            || (self.spec.needs_login && self.spec.http.login.is_none())
     }
 
     pub fn file_name(&self) -> &str {
@@ -411,9 +421,8 @@ impl Backend {
     }
 
     fn shutdown(&mut self) {
-        if let Err(error) = self.sync(false) {
-            eprintln!("potik: {error}");
-        }
+        // Не запускаємо `sync`: перевірку файлів не треба розпочинати під час виходу,
+        // а downloads.json flushed після кожної дії.
         self.aria.stop();
         self.checkpoints.save(&self.downloads);
         if let Err(error) = self.sync_session() {
@@ -507,20 +516,23 @@ impl Backend {
     fn add(&mut self, spec: Spec, paused: bool) -> Result<()> {
         let item = self.prepare_download(spec, paused, random_hex::<8>()?)?;
         let persist_before_enqueue = !item.spec.checks.is_empty() || item.spec.needs_login;
-        if !persist_before_enqueue {
-            self.enqueue(&item)?;
-        }
-        self.downloads.insert(0, item);
-        self.dirty = true;
         if persist_before_enqueue {
+            // persist first so credentials/checks never disappear if enqueue fails
+            self.downloads.insert(0, item);
+            self.dirty = true;
             let result = self.flush().and_then(|_| self.enqueue(&self.downloads[0]));
             if let Err(error) = result {
-                self.downloads[0].status = Status::Error;
-                self.downloads[0].error = Some(error.to_string());
+                // Remove the fresh row on failure: leaving it would duplicate the
+                // failed row in the retry path (two rows for the same file).
+                self.downloads.remove(0);
                 self.dirty = true;
                 self.flush()?;
                 return Err(error);
             }
+        } else {
+            self.enqueue(&item)?;
+            self.downloads.insert(0, item);
+            self.dirty = true;
         }
         Ok(())
     }
@@ -953,11 +965,69 @@ fn strip_uri_login(url: &str) -> (String, bool) {
     let Some((scheme, rest)) = url.split_once("://") else {
         return (url.to_string(), false);
     };
-    let Some((userinfo, host)) = rest.split_once('@') else {
+    // Only look for userinfo inside the authority: an `@` in the path or query string
+    // (e.g. `?email=a@b`) is not a credential separator.
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let Some((userinfo, host)) = authority.split_once('@') else {
         return (url.to_string(), false);
     };
     if userinfo.is_empty() || userinfo.split_once(':').is_none() {
         return (url.to_string(), false);
     }
-    (format!("{scheme}://{host}"), true)
+    (format!("{scheme}://{host}{tail}"), true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_uri_login_ignores_at_in_path_and_query() {
+        let (url, needs_login) = strip_uri_login("https://host:8443/get?email=a@b#fragment@x");
+        assert_eq!(url, "https://host:8443/get?email=a@b#fragment@x");
+        assert!(!needs_login);
+    }
+
+    #[test]
+    fn strip_uri_login_removes_credentials() {
+        let (url, needs_login) = strip_uri_login("https://user:pass@host:8443/get?email=a@b#frag");
+        assert_eq!(url, "https://host:8443/get?email=a@b#frag");
+        assert!(needs_login);
+    }
+
+    #[test]
+    fn strip_uri_login_without_password_is_kept() {
+        let (url, needs_login) = strip_uri_login("https://user@host/get");
+        assert_eq!(url, "https://user@host/get");
+        assert!(!needs_login);
+    }
+
+    #[test]
+    fn reserved_device_names_rejected() {
+        for name in ["CON", "COM5", "LPT9", "CONIN$", "CON .txt", "nul.txt"] {
+            let error = Spec::new(
+                "https://example.com/file",
+                std::path::Path::new("/tmp"),
+                name,
+                4,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(!error.is_empty(), "expected rejection: {name}");
+        }
+    }
+
+    #[test]
+    fn regular_name_accepted() {
+        assert!(
+            Spec::new(
+                "https://example.com/file",
+                std::path::Path::new("/tmp"),
+                "archive.tar.gz",
+                4,
+            )
+            .is_ok()
+        );
+    }
 }

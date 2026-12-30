@@ -277,6 +277,7 @@ export component MainWindow inherits Window {
     callback add-clear-signature();
     callback add-url-edited();
     callback add-sha-edited();
+    callback add-http-edited();
 
     callback settings-cancel();
     callback settings-submit();
@@ -422,9 +423,9 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // toast
+                // toast (піднято над футером: y рахується від верхнього краю вікна)
                 if root.toast != "" : Rectangle {
-                    y: root.height - 70px;
+                    y: root.height - 70px - 42px;
                     x: (root.width - self.width) / 2;
                     height: 36px;
                     width: 320px;
@@ -561,20 +562,24 @@ export component MainWindow inherits Window {
                                             LineEdit {
                                                 text <=> root.add-user-agent;
                                                 placeholder-text: "Стандартний заголовок aria2";
+                                                edited(text) => { root.add-http-edited(); }
                                             }
                                             FormLabel { text: "Сторінка завантаження (Referer)"; }
                                             LineEdit {
                                                 text <=> root.add-referer;
                                                 placeholder-text: "https://…";
+                                                edited(text) => { root.add-http-edited(); }
                                             }
                                             FormLabel { text: "Ім’я користувача (HTTP Basic)"; }
                                             LineEdit {
                                                 text <=> root.add-username;
+                                                edited(text) => { root.add-http-edited(); }
                                             }
                                             FormLabel { text: "Пароль"; }
                                             LineEdit {
                                                 text <=> root.add-password;
                                                 input-type: password;
+                                                edited(text) => { root.add-http-edited(); }
                                             }
 
                                             FormLabel { text: "SHA-256"; }

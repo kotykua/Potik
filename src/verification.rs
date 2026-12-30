@@ -183,11 +183,9 @@ fn check_signature(path: &Path, signature: &[u8]) -> Result<String, String> {
     let signature = signature.to_vec();
     let write_result = std::thread::spawn(move || stdin.write_all(&signature));
     let output = child.wait_with_output().map_err(start_error)?;
-    write_result
-        .join()
-        .map_err(|_| start_error(io::Error::other("gpg stdin")))
-        .and_then(|r| r.map_err(|e| e.to_string()))?;
 
+    // Спочатку розбираємо GPG-статуси: якщо gpg вже завершився, запис у stdin може
+    // дати EPIPE, і "Broken pipe" не має прикривати реальну помилку (наприклад, BADSIG).
     let mut fingerprint = None;
     let mut missing_key = false;
     let mut untrusted = false;
@@ -226,7 +224,14 @@ fn check_signature(path: &Path, signature: &[u8]) -> Result<String, String> {
     if missing_key {
         return Err("Відкритий ключ підписанта відсутній у GnuPG.".into());
     }
-    fingerprint
-        .filter(|_| output.status.success())
-        .ok_or_else(|| "Не вдалося підтвердити відокремлений підпис GPG/PGP.".into())
+    if let Some(fingerprint) = fingerprint.filter(|_| output.status.success()) {
+        return Ok(fingerprint);
+    }
+    // Явного вердикту GPG немає — тепер помилка запису підпису в stdin є найкращим
+    // поясненням (наприклад, gpg завершився, не дочитавши підпис).
+    write_result
+        .join()
+        .map_err(|_| start_error(io::Error::other("gpg stdin")))
+        .and_then(|r| r.map_err(|e| e.to_string()))?;
+    Err("Не вдалося підтвердити відокремлений підпис GPG/PGP.".into())
 }

@@ -1,5 +1,6 @@
+use crate::checkpoint::write_atomic;
 use crate::engine::{default_connections, download_directory, validate_connections};
-use crate::platform::{create_dir_all, write_all};
+use crate::platform::create_dir_all;
 use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
@@ -56,10 +57,10 @@ impl Settings {
     pub fn save(&self, dir: &Path) -> Result<(), Box<dyn Error>> {
         self.validate()?;
         create_dir_all(dir)?;
-        write_all(
-            &dir.join("settings.json"),
-            &serde_json::to_vec_pretty(self)?,
-        )?;
+        write_atomic(&dir.join("settings.json"), |file| {
+            serde_json::to_writer_pretty(file, self)?;
+            Ok(())
+        })?;
         Ok(())
     }
 

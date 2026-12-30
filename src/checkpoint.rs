@@ -1,11 +1,11 @@
 use crate::engine::{Download, control_file};
-use crate::platform::{create_dir_all, create_tmp_file, write_all};
+use crate::platform::{create_dir_all, create_tmp_file};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     error::Error,
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::SystemTime,
@@ -114,7 +114,10 @@ impl Checkpoints {
             && metadata.len() >= progress.length
             && (progress.modified == 0 || modified_millis(&metadata) == progress.modified)
         {
-            write_all(&control_file(path), &progress.control)?;
+            write_atomic(&control_file(path), |file| {
+                file.write_all(&progress.control)?;
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -178,7 +181,15 @@ pub fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) ->
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut file = create_tmp_file(&tmp)?;
+    let mut file = match create_tmp_file(&tmp) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            // Залишок після аварійного завершення з тим самим pid: прибираємо і пробуємо ще раз.
+            let _ = fs::remove_file(&tmp);
+            create_tmp_file(&tmp)?
+        }
+        Err(error) => return Err(error.into()),
+    };
     let result = (|| {
         write(&mut file)?;
         file.sync_all()?;

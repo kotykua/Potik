@@ -1,6 +1,7 @@
 slint::include_modules!();
 
 use crate::engine::{self, Action, Download, Event, Spec, Status};
+use crate::probe::RangeSupport;
 use crate::settings::Settings;
 use crate::verification::sha256_value;
 use slint::{SharedString, VecModel};
@@ -84,6 +85,11 @@ struct ViewState {
     toast_clear_at: Option<Instant>,
     /// Generation counter for URL probing; only the latest edit may update the form.
     url_probe_generation: Arc<AtomicU64>,
+    /// Result of the probe for the URL currently in the add form (Unknown until probed).
+    add_range_support: RangeSupport,
+    /// True while an `Action::Add` is in flight: the add dialog stays open until
+    /// the engine confirms success (Snapshot) or reports failure (Notice).
+    adding: bool,
 }
 
 impl ViewState {
@@ -126,6 +132,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         connected: false,
         toast_clear_at: None,
         url_probe_generation: Arc::new(AtomicU64::new(0)),
+        add_range_support: RangeSupport::Unknown,
+        adding: false,
     }));
 
     window.show().unwrap();
@@ -146,30 +154,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let state_cb = state.clone();
     window.on_add_requested(move || {
-        if let Ok(view) = state_cb.lock() {
-            let w = view.ui();
-            w.set_add_dir(w.get_set_dir());
-            w.set_add_connections(w.get_set_connections());
-            w.set_add_speed(w.get_set_speed());
-            w.set_add_start_now(w.get_set_start_now());
-            w.set_add_url("".into());
-            w.set_add_name("".into());
-            w.set_add_mirrors("".into());
-            w.set_add_user_agent("".into());
-            w.set_add_referer("".into());
-            w.set_add_username("".into());
-            w.set_add_password("".into());
-            w.set_add_sha256("".into());
-            w.set_add_signature_path("".into());
-            w.set_add_resume(false);
-            w.set_add_resume_available(false);
-            w.set_add_url_error("".into());
-            w.set_add_sha_error("".into());
-            w.set_add_link_warning("".into());
-            w.set_add_range_status("".into());
-            w.set_add_error("".into());
-            w.set_add_submit_enabled(w.get_can_add());
-            w.set_add_dialog(true);
+        if let Ok(mut view) = state_cb.lock() {
+            open_add_dialog(&mut view);
         }
     });
 
@@ -190,28 +176,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let state_cb = state.clone();
     window.on_empty_add_requested(move || {
-        if let Ok(view) = state_cb.lock() {
-            let w = view.ui();
-            w.set_add_dir(w.get_set_dir());
-            w.set_add_url("".into());
-            w.set_add_name("".into());
-            w.set_add_mirrors("".into());
-            w.set_add_user_agent("".into());
-            w.set_add_referer("".into());
-            w.set_add_username("".into());
-            w.set_add_password("".into());
-            w.set_add_sha256("".into());
-            w.set_add_signature_path("".into());
-            w.set_add_range_length_text("".into());
-            w.set_add_resume(false);
-            w.set_add_resume_available(false);
-            w.set_add_url_error("".into());
-            w.set_add_sha_error("".into());
-            w.set_add_link_warning("".into());
-            w.set_add_range_status("".into());
-            w.set_add_error("".into());
-            w.set_add_submit_enabled(w.get_can_add());
-            w.set_add_dialog(true);
+        if let Ok(mut view) = state_cb.lock() {
+            open_add_dialog(&mut view);
         }
     });
 
@@ -228,9 +194,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let state_cb = state.clone();
     window.on_download_action(move |gid: SharedString| {
-        if let Ok(view) = state_cb.lock() {
+        let open_error = if let Ok(view) = state_cb.lock() {
             let item = view.downloads.iter().find(|i| i.gid == gid.as_str());
             let Some(item) = item else { return };
+            let mut open_error = None;
             match item.status {
                 Status::Active | Status::Waiting => {
                     let _ = view.actions.send(Action::Pause(gid.into()));
@@ -257,19 +224,40 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
                 Status::Complete => {
-                    let _ = open_download(&item.path, false);
+                    open_error = open_download(&item.path, false)
+                        .err()
+                        .map(|e| e.to_string());
                 }
                 Status::Removed => {}
             }
+            open_error
+        } else {
+            None
+        };
+        if let Some(error) = open_error
+            && let Ok(mut view) = state_cb.lock()
+        {
+            view.toast_clear_at = Some(Instant::now() + Duration::from_secs(4));
+            view.ui()
+                .set_toast(format!("Не вдалося відкрити файл. {error}").into());
         }
     });
 
     let state_cb = state.clone();
     window.on_download_folder(move |gid: SharedString| {
-        if let Ok(view) = state_cb.lock()
+        let open_error = if let Ok(view) = state_cb.lock()
             && let Some(item) = view.downloads.iter().find(|i| i.gid == gid.as_str())
         {
-            let _ = open_download(&item.path, true);
+            open_download(&item.path, true).err().map(|e| e.to_string())
+        } else {
+            None
+        };
+        if let Some(error) = open_error
+            && let Ok(mut view) = state_cb.lock()
+        {
+            view.toast_clear_at = Some(Instant::now() + Duration::from_secs(4));
+            view.ui()
+                .set_toast(format!("Не вдалося відкрити папку. {error}").into());
         }
     });
 
@@ -313,7 +301,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         match result {
             Ok(spec) => {
-                if let Ok(view) = state_cb.lock() {
+                if let Ok(mut view) = state_cb.lock() {
                     let w = view.ui();
                     let paused = !w.get_add_start_now();
                     let signature = if w.get_add_signature_path().is_empty() {
@@ -321,12 +309,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         Some(PathBuf::from(w.get_add_signature_path().to_string()))
                     };
+                    view.adding = true;
+                    view.ui().set_add_submit_enabled(false);
                     let _ = view.actions.send(Action::Add {
                         spec: Box::new(spec),
                         paused,
                         signature,
                     });
-                    w.set_add_dialog(false);
+                    // Діалог залишається відкритим під час очікування відповіді рушія:
+                    // Snapshot закриє діалог, Notice — покаже помилку у формі (див. pump).
                 }
             }
             Err(message) => {
@@ -379,8 +370,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let state_cb = state.clone();
+    let state_probe = state.clone();
     window.on_add_url_edited(move || {
-        if let Ok(view) = state_cb.lock() {
+        if let Ok(mut view) = state_cb.lock() {
             let ui = view.ui();
             let url = ui.get_add_url().trim().to_string();
             let valid = engine::validate_url(&url).is_ok();
@@ -389,10 +381,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 "Дайте дійсну URL".into()
             });
+            // Зміна URL скидає результат попереднього probe.
+            invalidate_add_probe(&mut view);
             ui.set_add_submit_enabled(view.ui().get_can_add() && valid && !url.is_empty());
-            let probe_state = view.url_probe_generation.clone();
-            let generation = probe_state.fetch_add(1, Ordering::Relaxed);
-            drop(view);
             if !valid || url.is_empty() {
                 return;
             }
@@ -403,53 +394,30 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
             };
-            let weak = ui.as_weak();
-            let url_for_thread = url;
-            thread::spawn(move || {
-                // Debounce: даємо користувачеві час дописати посилання.
-                thread::sleep(Duration::from_millis(300));
-                if probe_state.load(Ordering::Relaxed) != generation {
-                    return;
-                }
-                let check = crate::probe::check(&url_for_thread, &http);
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(w) = weak.upgrade() else { return };
-                    // Застосовуємо результат лише якщо це все ще актуальна URL.
-                    if probe_state.load(Ordering::Relaxed) != generation {
+            let url_for_probe = url;
+            schedule_probe(state_probe.clone(), url_for_probe, http);
+        }
+    });
+
+    let state_cb = state.clone();
+    let state_probe = state.clone();
+    window.on_add_http_edited(move || {
+        if let Ok(mut view) = state_cb.lock() {
+            let ui = view.ui();
+            let url = ui.get_add_url().trim().to_string();
+            // UA/Referer/логін змінили HTTP-параметри: скидаємо результат попереднього probe.
+            invalidate_add_probe(&mut view);
+            if engine::validate_url(&url).is_ok() && !url.is_empty() {
+                let http = match probe_http_options(&ui) {
+                    Ok(http) => http,
+                    Err(message) => {
+                        ui.set_add_url_error(message.into());
                         return;
                     }
-                    match check.range_support {
-                        crate::probe::RangeSupport::Available(length) => {
-                            w.set_add_resume_available(true);
-                            w.set_add_range_length_text(length.to_string().into());
-                            w.set_add_range_status(
-                                format!("Підтримка докачування: {}", bytes(length)).into(),
-                            );
-                            w.set_add_link_warning("".into());
-                        }
-                        crate::probe::RangeSupport::Unavailable => {
-                            w.set_add_resume_available(false);
-                            w.set_add_resume(false);
-                            w.set_add_range_length_text("".into());
-                            w.set_add_range_status("Докачування не підтримується".into());
-                            w.set_add_link_warning("".into());
-                        }
-                        crate::probe::RangeSupport::Unknown => {
-                            w.set_add_resume_available(false);
-                            w.set_add_resume(false);
-                            w.set_add_range_length_text("".into());
-                            w.set_add_range_status("Статус докачування невідомий".into());
-                        }
-                    }
-                    if check.likely_indirect {
-                        w.set_add_link_warning(
-                            "Це ймовірно не пряме посилання, качайте на свій страх і ризик".into(),
-                        );
-                    } else {
-                        w.set_add_link_warning("".into());
-                    }
-                });
-            });
+                };
+                let url_for_probe = url;
+                schedule_probe(state_probe.clone(), url_for_probe, http);
+            }
         }
     });
 
@@ -583,6 +551,126 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Closes the "Add" dialog and resets the form (used after the engine confirmed the add).
+fn close_add_dialog(view: &mut ViewState) {
+    view.adding = false;
+    view.ui().set_add_dialog(false);
+    reset_add_form(view);
+    let w = view.ui();
+    w.set_add_submit_enabled(w.get_can_add());
+}
+
+/// Resets every field of the "Add" form except connection/speed/start-now defaults
+/// and the prefilled directory, so no stale probe or typed state survives between openings.
+fn reset_add_form(view: &mut ViewState) {
+    let w = view.ui();
+    w.set_add_url("".into());
+    w.set_add_name("".into());
+    w.set_add_mirrors("".into());
+    w.set_add_user_agent(view.settings.default_user_agent.clone().into());
+    w.set_add_referer("".into());
+    w.set_add_username("".into());
+    w.set_add_password("".into());
+    w.set_add_sha256("".into());
+    w.set_add_signature_path("".into());
+    w.set_add_range_length_text("".into());
+    w.set_add_resume(false);
+    w.set_add_resume_available(false);
+    w.set_add_url_error("".into());
+    w.set_add_sha_error("".into());
+    w.set_add_link_warning("".into());
+    w.set_add_range_status("Статус докачування невідомий".into());
+    w.set_add_error("".into());
+    view.add_range_support = RangeSupport::Unknown;
+}
+
+/// Opens the "Add" dialog with defaults taken from `view.settings`.
+fn open_add_dialog(view: &mut ViewState) {
+    let dir = view.settings.directory.to_string_lossy().to_string();
+    let connections = view.settings.connections as i32;
+    let speed = view.settings.max_speed_kib as i32;
+    let start_now = view.settings.start_now;
+    reset_add_form(view);
+    let w = view.ui();
+    w.set_add_dir(dir.into());
+    w.set_add_connections(connections);
+    w.set_add_speed(speed);
+    w.set_add_start_now(start_now);
+    w.set_add_submit_enabled(w.get_can_add());
+    w.set_add_dialog(true);
+}
+
+/// Invalidates probe-derived form state whenever the URL (or UA/referer/login) changes,
+/// so the form never keeps results computed for an older URL.
+fn invalidate_add_probe(view: &mut ViewState) {
+    let w = view.ui();
+    w.set_add_resume_available(false);
+    w.set_add_resume(false);
+    w.set_add_range_length_text("".into());
+    w.set_add_range_status("Статус докачування невідомий".into());
+    w.set_add_link_warning("".into());
+    view.add_range_support = RangeSupport::Unknown;
+    // Дискримінуємо всі запущені probe: їхні результати більше не актуальні.
+    view.url_probe_generation.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Applies a finished probe to the form and stores its result for `build_add_spec`.
+fn apply_probe_result(view: &mut ViewState, check: &crate::probe::LinkCheck) {
+    let w = view.ui();
+    match check.range_support {
+        RangeSupport::Available(length) => {
+            w.set_add_resume_available(true);
+            w.set_add_range_length_text(length.to_string().into());
+            w.set_add_range_status(format!("Підтримка докачування: {}", bytes(length)).into());
+            w.set_add_link_warning("".into());
+        }
+        RangeSupport::Unavailable => {
+            w.set_add_resume_available(false);
+            w.set_add_resume(false);
+            w.set_add_range_length_text("".into());
+            w.set_add_range_status("Докачування не підтримується".into());
+            w.set_add_link_warning("".into());
+        }
+        RangeSupport::Unknown => {
+            w.set_add_resume_available(false);
+            w.set_add_resume(false);
+            w.set_add_range_length_text("".into());
+            w.set_add_range_status("Статус докачування невідомий".into());
+        }
+    }
+    if check.likely_indirect {
+        w.set_add_link_warning(
+            "Це ймовірно не пряме посилання, качайте на свій страх і ризик".into(),
+        );
+    } else {
+        w.set_add_link_warning("".into());
+    }
+    view.add_range_support = check.range_support;
+}
+
+/// Starts a debounced probe; results apply only to the latest scheduled probe.
+fn schedule_probe(state: Arc<Mutex<ViewState>>, url: String, http: crate::probe::HttpOptions) {
+    let probe_state = {
+        let Ok(view) = state.lock() else { return };
+        view.url_probe_generation.clone()
+    };
+    let generation = probe_state.fetch_add(1, Ordering::Relaxed);
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        if probe_state.load(Ordering::Relaxed) != generation {
+            return;
+        }
+        let check = crate::probe::check(&url, &http);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Ok(mut view) = state.lock() else { return };
+            if probe_state.load(Ordering::Relaxed) != generation {
+                return;
+            }
+            apply_probe_result(&mut view, &check);
+        });
+    });
+}
+
 fn probe_http_options(window: &MainWindow) -> Result<crate::probe::HttpOptions, String> {
     crate::probe::HttpOptions::new(
         &window.get_add_user_agent(),
@@ -607,12 +695,7 @@ fn build_add_spec(view: &ViewState) -> Result<Spec, String> {
     let mut spec =
         Spec::new(url.trim(), &dir, name.trim(), connections).map_err(|e| e.to_string())?;
     spec = spec
-        .with_options(
-            mirrors.trim(),
-            speed,
-            http,
-            crate::probe::RangeSupport::Unknown,
-        )
+        .with_options(mirrors.trim(), speed, http, view.add_range_support)
         .map_err(|e| e.to_string())?;
     if !sha.trim().is_empty() {
         match sha256_value(sha.trim()) {
@@ -625,7 +708,13 @@ fn build_add_spec(view: &ViewState) -> Result<Spec, String> {
         if !w.get_add_resume_available() {
             return Err("Підтримку докачування для цього посилання ще не підтверджено.".into());
         }
-        let length: u64 = w.get_add_range_length_text().trim().parse().unwrap_or(0);
+        let length = w
+            .get_add_range_length_text()
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|length| *length > 0)
+            .ok_or("Вкажіть дійсний розмір файлу для докачування.")?;
         spec = spec.resume_existing(length).map_err(|e| e.to_string())?;
     } else {
         spec = spec.with_auto_resume(view.settings.auto_resume);
@@ -640,13 +729,16 @@ fn pump(view: &mut ViewState, events: &mut Receiver<Event>) {
             Event::Snapshot(downloads) => {
                 view.connected = true;
                 view.downloads = downloads;
-                let can_add = view.ui().get_can_add();
                 let url = view.ui().get_add_url().trim().to_string();
                 view.ui().set_can_add(true);
                 view.ui().set_show_reconnect(false);
                 view.ui().set_add_submit_enabled(
-                    can_add && !url.is_empty() && engine::validate_url(&url).is_ok(),
+                    view.connected && !url.is_empty() && engine::validate_url(&url).is_ok(),
                 );
+                if view.adding {
+                    // Додавання підтверджено рушієм: закриваємо діалог і скидаємо форму.
+                    close_add_dialog(view);
+                }
                 render(view);
             }
             Event::Offline(message) => {
@@ -659,8 +751,20 @@ fn pump(view: &mut ViewState, events: &mut Receiver<Event>) {
                 view.ui().set_toast(message.into());
             }
             Event::Notice(message) => {
-                view.toast_clear_at = Some(Instant::now() + Duration::from_secs(4));
-                view.ui().set_toast(message.into());
+                if view.adding {
+                    // Помилка додавання: форма залишається відкритою з помилкою в полі.
+                    view.adding = false;
+                    view.ui().set_add_error(message.into());
+                    let url = view.ui().get_add_url().trim().to_string();
+                    view.ui().set_add_submit_enabled(
+                        view.ui().get_can_add()
+                            && !url.is_empty()
+                            && engine::validate_url(&url).is_ok(),
+                    );
+                } else {
+                    view.toast_clear_at = Some(Instant::now() + Duration::from_secs(4));
+                    view.ui().set_toast(message.into());
+                }
             }
         }
     }
@@ -697,10 +801,8 @@ fn render(view: &mut ViewState) {
     let connected = view.connected;
     let mut last_progress = std::mem::take(&mut view.last_progress);
     last_progress.retain(|gid, _| downloads.iter().any(|i| i.gid == *gid));
-    for item in downloads
-        .iter()
-        .filter(|i| matches!(i.status, Status::Active | Status::Waiting))
-    {
+    // Чергові записи черги не відстежуються — вони ніколи не "очікують з'єднання".
+    for item in downloads.iter().filter(|i| i.status == Status::Active) {
         let progress = last_progress
             .entry(item.gid.clone())
             .or_insert((item.completed, Instant::now()));
@@ -746,34 +848,39 @@ fn render(view: &mut ViewState) {
 }
 
 fn render_footer(view: &mut ViewState) {
-    let active = view.counts[1];
     let mut speed = 0u64;
-    let mut waiting = false;
+    let mut active_count = 0u32;
+    let mut stalled_count = 0u32;
     for item in view.downloads.iter().filter(|i| i.status == Status::Active) {
+        active_count += 1;
         if item.speed > 0 {
             speed += item.speed;
         } else if let Some((_, since)) = view.last_progress.get(&item.gid)
             && since.elapsed() >= CONNECTION_WAIT
         {
-            waiting = true;
+            stalled_count += 1;
         }
     }
-    if waiting {
+    let footer_title = format!("{} · {active_count} / 3", view.filter.title());
+    if active_count > 0 && stalled_count == active_count {
+        // Всі активні завантаження стоять з нульовою швидкістю — чекаємо з’єднання.
         view.ui().set_footer_status("Очікування з’єднання".into());
+        view.ui().set_show_speed(false);
     } else {
+        view.ui().set_footer_status(footer_title.into());
         view.ui()
-            .set_footer_status(format!("{} · {active} / 3", view.filter.title()).into());
+            .set_footer_speed(format!("↓ {}", speed_text(speed)).into());
+        view.ui().set_show_speed(active_count > 0 && speed > 0);
     }
-    view.ui()
-        .set_footer_speed(format!("↓ {}", speed_text(speed)).into());
-    view.ui().set_show_speed(active > 0 && !waiting);
 }
 
 fn waiting_for_connection(
     item: &Download,
     last_progress: &HashMap<String, (u64, Instant)>,
 ) -> bool {
-    matches!(item.status, Status::Active | Status::Waiting)
+    // Чергові записи завжди показують свій бейдж ("У черзі"); "очікування з’єднання" —
+    // лише для активних, що стоять з нульовою швидкістю.
+    matches!(item.status, Status::Active)
         && item.speed == 0
         && last_progress
             .get(&item.gid)
@@ -885,9 +992,22 @@ fn open_download(path: &str, folder: bool) -> io::Result<()> {
     // `explorer.exe` безпечніший за `cmd /C start`: не потребує екранування спецсимволів cmd.
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer.exe")
-            .arg(&target)
-            .spawn()?;
+        if folder {
+            std::process::Command::new("explorer.exe")
+                .arg(&target)
+                .spawn()?;
+        } else {
+            // `/select,` підсвічує сам файл у відкритій теці.
+            let path = target.to_string_lossy();
+            let select = if path.contains([' ', ',']) {
+                format!("/select,\"{path}\"")
+            } else {
+                format!("/select,{path}")
+            };
+            std::process::Command::new("explorer.exe")
+                .arg(select)
+                .spawn()?;
+        }
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {

@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::{fs, io, path::Path};
 
 /// Creates a directory with owner-only permissions on Unix (0700).
@@ -58,15 +57,4 @@ pub fn create_file_private(path: &Path) -> io::Result<std::fs::File> {
             .truncate(false)
             .open(path)
     }
-}
-
-/// Overwrites a file in place with the given contents, truncating any previous data
-/// so a shorter write cannot leave stale bytes behind.
-pub fn write_all(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut file = create_file_private(path)?;
-    file.set_len(0)?;
-    file.write_all(contents)?;
-    #[cfg(unix)]
-    file.sync_all()?;
-    Ok(())
 }
