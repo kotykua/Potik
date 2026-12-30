@@ -9,7 +9,7 @@ repository = "https://github.com/kotykua/Potik"
 build = "build.rs"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 dirs = "6"
 fs2 = "0.4"
 libc = "0.2"
