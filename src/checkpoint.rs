@@ -1,5 +1,5 @@
 use crate::engine::{Download, control_file};
-use crate::platform::{create_dir_all, create_file_private, write_all};
+use crate::platform::{create_dir_all, create_tmp_file, write_all};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -138,6 +138,9 @@ pub fn sync_download(path: &Path) -> Result<Option<std::fs::Metadata>> {
         return Ok(None);
     };
     let metadata = data.metadata()?;
+    // `sync_all` на доступі тільки для читання падає на Windows (потрібен write-access),
+    // тому на не-UNIX платформах тільки сироємо метадані; ОС сама вирішує, коли скинути диск.
+    #[cfg(unix)]
     data.sync_all()?;
     #[cfg(unix)]
     {
@@ -175,7 +178,7 @@ pub fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) ->
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut file = create_file_private(&tmp)?;
+    let mut file = create_tmp_file(&tmp)?;
     let result = (|| {
         write(&mut file)?;
         file.sync_all()?;

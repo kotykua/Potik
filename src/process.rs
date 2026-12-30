@@ -13,8 +13,8 @@ pub(crate) fn random_hex<const N: usize>() -> io::Result<String> {
 }
 
 /// Asks the operating system to terminate the child when the parent dies.
-/// Only effective on Unix; on other platforms aria2c is shut down explicitly.
-#[cfg(unix)]
+/// `PR_SET_PDEATHSIG` is Linux-only; everywhere else aria2c is shut down explicitly.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn stop_with_parent(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     let parent = std::process::id() as libc::pid_t;
@@ -31,5 +31,5 @@ pub(crate) fn stop_with_parent(command: &mut Command) {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 pub(crate) fn stop_with_parent(_command: &mut Command) {}

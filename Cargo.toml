@@ -4,6 +4,8 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.92"
 description = "A cross-platform download manager powered by aria2, with a Slint user interface"
+license = "Apache-2.0"
+repository = "https://github.com/kotykua/Potik"
 build = "build.rs"
 
 [dependencies]
@@ -20,3 +22,9 @@ ureq = { version = "3.5", default-features = false, features = ["rustls", "platf
 
 [build-dependencies]
 slint-build = "1.19"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

@@ -93,10 +93,17 @@ impl Spec {
         validate_url(url)?;
         if name == "."
             || name == ".."
-            || name.contains(['/', '\\'])
+            || name.contains(['/', '\\', ':'])
             || name.chars().any(char::is_control)
         {
             return Err("Введіть лише назву файлу без шляху.".into());
+        }
+        let base = name.split('.').next().unwrap_or(name);
+        if RESERVED_FILE_NAMES
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(base))
+        {
+            return Err("Цю назву файлу зарезервовано операційною системою.".into());
         }
         let dir = download_directory(dir)?;
         validate_connections(connections)?;
@@ -142,7 +149,7 @@ impl Spec {
         if url_has_login(&self.url) {
             return Err("Вводьте дані для входу окремо від посилання.".into());
         }
-        for url in mirrors.lines().map(str::trim).filter(|url| !url.is_empty()) {
+        for url in mirrors.split_whitespace().filter(|url| !url.is_empty()) {
             if validate_url(url).is_err() || url_has_login(url) {
                 return Err(
                     "Вкажіть дійсні HTTP або HTTPS-посилання на дзеркала без даних для входу."
@@ -160,6 +167,11 @@ impl Spec {
         Ok(self)
     }
 }
+
+/// Windows reserved device names (also rejected because they break `open` on NTFS).
+const RESERVED_FILE_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3", "LPT4",
+];
 
 pub(crate) fn url_has_login(url: &str) -> bool {
     url.split_once("://").is_some_and(|(_, rest)| {
@@ -364,7 +376,18 @@ impl Backend {
         lock.try_lock_exclusive()
             .map_err(|_| "Потік уже працює з цією чергою.")?;
         let downloads = match fs::read(dir.join("downloads.json")) {
-            Ok(data) => serde_json::from_slice(&data)?,
+            Ok(data) => match serde_json::from_slice(&data) {
+                Ok(downloads) => downloads,
+                Err(error) => {
+                    let corrupt =
+                        dir.join(format!("downloads.json.corrupt.{}", random_hex::<4>()?));
+                    let _ = fs::rename(dir.join("downloads.json"), &corrupt);
+                    eprintln!(
+                        "potik: downloads.json is corrupt; quarantined as {corrupt:?} ({error})"
+                    );
+                    vec![]
+                }
+            },
             Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
             Err(error) => return Err(error.into()),
         };
@@ -447,15 +470,11 @@ impl Backend {
             .iter()
             .position(|item| item.gid == gid && item.status == Status::Error)
             .ok_or("Це завантаження вже недоступне для повторної спроби.")?;
-        let previous = &mut self.downloads[index];
-        if previous.verification.take().is_some() {
-            previous.status = Status::Verifying;
-            previous.error = None;
-            self.dirty = true;
-            return Ok(());
-        }
-
-        let mut spec = previous.spec.clone();
+        let failed_verification = self.downloads[index]
+            .verification
+            .as_ref()
+            .is_some_and(|report| !report.passed);
+        let mut spec = self.downloads[index].spec.clone();
         if let Some(login) = login {
             spec.needs_login = true;
             spec.http.login = Some(login);
@@ -463,8 +482,21 @@ impl Backend {
         if spec.needs_login && spec.http.login.is_none() {
             return Err(LOGIN_REQUIRED.into());
         }
-        if !previous.path.is_empty() && control_file(Path::new(&previous.path)).is_file() {
-            spec.name = previous.file_name().into();
+        if failed_verification {
+            // Перевірка не пройшла: видаляємо частковий файл і перезавантажуємо заново.
+            if !self.downloads[index].path.is_empty() {
+                let _ = fs::remove_file(Path::new(&self.downloads[index].path));
+            }
+            let item = &mut self.downloads[index];
+            item.verification = None;
+            item.error = None;
+        }
+        if !self.downloads[index].path.is_empty()
+            && control_file(Path::new(&self.downloads[index].path)).is_file()
+        {
+            // Збережений частковий файл: продовжувати з нього, як при автодокачуванні.
+            spec.name = self.downloads[index].file_name().into();
+            spec.auto_resume = true;
         }
         self.add(spec, false)?;
         self.downloads.remove(index + 1);
@@ -608,7 +640,9 @@ impl Backend {
             Err(error) => return Err(error.into()),
         };
         let length = metadata.len();
-        if length > resume.remote_length || (length == resume.remote_length && !has_control) {
+        if resume.remote_length > 0
+            && (length > resume.remote_length || (length == resume.remote_length && !has_control))
+        {
             return Err("Наявний файл уже має розмір віддаленого файлу або більший.".into());
         }
         if !has_control
@@ -691,24 +725,27 @@ impl Backend {
         }
         if startup {
             for (gid, report) in reports_by_id {
-                let url = report["files"][0]["uris"][0]["uri"]
+                let raw_url = report["files"][0]["uris"][0]["uri"]
                     .as_str()
                     .unwrap_or_default();
                 let dir = report["dir"].as_str().unwrap_or_default();
-                if url.is_empty() || dir.is_empty() {
+                if raw_url.is_empty() || dir.is_empty() {
                     continue;
                 }
+                // aria2 повертає URI з обліковими даними (user:pass@host); секрети не мають
+                // потрапляти у downloads.json — прибираємо їх і запитуємо на повторний ввід.
+                let (url, needs_login) = strip_uri_login(raw_url);
                 let mut item = Download {
                     gid: gid.into(),
                     spec: Spec {
-                        url: url.into(),
+                        url,
                         dir: dir.into(),
                         name: String::new(),
                         mirrors: Vec::new(),
                         max_speed_kib: 0,
                         range_unavailable: false,
                         http: HttpOptions::default(),
-                        needs_login: false,
+                        needs_login,
                         resume: None,
                         auto_resume: false,
                         checks: Checks::default(),
@@ -747,13 +784,21 @@ impl Backend {
                     self.checkpoints.discard(gid);
                 }
             }
-            let calls: Vec<_> = stopped
+            let removed: Vec<_> = stopped
                 .iter()
                 .filter_map(|item| item["gid"].as_str())
-                .map(|gid| ("aria2.removeDownloadResult", vec![json!(gid)]))
                 .collect();
-            if !calls.is_empty() {
-                self.aria.rpc.batch(calls)?;
+            for gid in &removed {
+                // Помилка одного некритичного виклику не має валити весь цикл синхронізації.
+                if let Err(error) = self
+                    .aria
+                    .rpc
+                    .call("aria2.removeDownloadResult", vec![json!(gid)])
+                {
+                    eprintln!("potik: removeDownloadResult {gid}: {error}");
+                }
+            }
+            if !removed.is_empty() {
                 session_changed = true;
             }
         }
@@ -868,16 +913,20 @@ fn apply_report(item: &mut Download, report: &Value) -> Result<bool> {
             _ => format!("Помилка aria2 (код {code})"),
         }
     });
-    let changed =
-        item.status != status || (!path.is_empty() && item.path != path) || item.error != error;
+    let total = number(&report["totalLength"]);
+    let completed = number(&report["completedLength"]);
+    let changed = item.status != status
+        || (!path.is_empty() && item.path != path)
+        || item.error != error
+        || item.completed != completed
+        || item.total != total;
     item.status = status;
     if !path.is_empty() {
         item.path = path.into();
     }
     item.error = error;
-    let total = number(&report["totalLength"]);
     if total > 0 || !matches!(status, Status::Paused | Status::Waiting) {
-        item.completed = number(&report["completedLength"]);
+        item.completed = completed;
         item.total = total;
     }
     item.speed = number(&report["downloadSpeed"]);
@@ -895,4 +944,20 @@ pub(crate) fn control_file(path: &Path) -> PathBuf {
     let mut control = path.as_os_str().to_owned();
     control.push(".aria2");
     control.into()
+}
+
+/// Returns (url without credentials, true if credentials were present).
+/// Credentials from aria2's `uri` are intentionally dropped: they must not be persisted
+/// in downloads.json; `needs_login` makes the retry path ask for them again.
+fn strip_uri_login(url: &str) -> (String, bool) {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return (url.to_string(), false);
+    };
+    let Some((userinfo, host)) = rest.split_once('@') else {
+        return (url.to_string(), false);
+    };
+    if userinfo.is_empty() || userinfo.split_once(':').is_none() {
+        return (url.to_string(), false);
+    }
+    (format!("{scheme}://{host}"), true)
 }

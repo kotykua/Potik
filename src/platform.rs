@@ -17,6 +17,27 @@ pub fn create_dir_all(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Creates a new file exclusively (`O_EXCL`) with owner-only permissions on Unix (0600).
+/// Fails if the file already exists; intended for uniquely named temporary files.
+pub fn create_tmp_file(path: &Path) -> io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+    }
+}
+
 /// Creates a regular file with owner-only permissions on Unix (0600).
 pub fn create_file_private(path: &Path) -> io::Result<std::fs::File> {
     #[cfg(unix)]
@@ -39,8 +60,11 @@ pub fn create_file_private(path: &Path) -> io::Result<std::fs::File> {
     }
 }
 
+/// Overwrites a file in place with the given contents, truncating any previous data
+/// so a shorter write cannot leave stale bytes behind.
 pub fn write_all(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut file = create_file_private(path)?;
+    file.set_len(0)?;
     file.write_all(contents)?;
     #[cfg(unix)]
     file.sync_all()?;

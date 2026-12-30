@@ -149,9 +149,9 @@ component DownloadRow inherits Rectangle {
                 border-radius: 3px;
                 background: Theme.accent-soft;
                 Rectangle {
-                    width: parent.width * max(0.0, min(1.0, root.item.progress));
+                    width: root.item.progress < 0 ? parent.width : parent.width * max(0.0, min(1.0, root.item.progress));
                     border-radius: 3px;
-                    background: root.item.progress < 0 ? Theme.accent : Theme.accent;
+                    background: Theme.accent;
                 }
             }
         }
@@ -241,7 +241,7 @@ export component MainWindow inherits Window {
     in-out property <bool> settings-dialog: false;
      in-out property <string> login-gid: "";
     in-out property <string> add-signature-path: "";
-    in-out property <int> add-range-length: 0;
+    in-out property <string> add-range-length-text: "";
     in-out property <string> set-dir: "";
     in-out property <int> set-connections: 8;
     in-out property <int> set-speed: 0;

@@ -29,8 +29,7 @@ impl Default for Settings {
     fn default() -> Self {
         let directory = dirs::download_dir()
             .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("Downloads");
+            .unwrap_or_else(|| PathBuf::from("."));
         Self {
             directory,
             connections: default_connections(),

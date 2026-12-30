@@ -15,8 +15,42 @@ const SIGNATURE_LIMIT: u64 = 1024 * 1024;
 pub struct Checks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "base64_opt")]
     pub signature: Option<Arc<[u8]>>,
+}
+
+/// Serializes signature bytes as a base64 string (keeps downloads.json small).
+mod base64_opt {
+    use base64::Engine;
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::sync::Arc;
+
+    pub fn serialize<S>(value: &Option<Arc<[u8]>>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match value {
+            Some(bytes) => {
+                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                serializer.serialize_str(&encoded)
+            }
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<Arc<[u8]>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value: Option<String> = Option::deserialize(deserializer)?;
+        match value {
+            Some(value) => base64::engine::general_purpose::STANDARD
+                .decode(value)
+                .map(|bytes| Some(bytes.into()))
+                .map_err(serde::de::Error::custom),
+            None => Ok(None),
+        }
+    }
 }
 
 impl Checks {
@@ -156,6 +190,7 @@ fn check_signature(path: &Path, signature: &[u8]) -> Result<String, String> {
 
     let mut fingerprint = None;
     let mut missing_key = false;
+    let mut untrusted = false;
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         let Some(status) = line.strip_prefix("[GNUPG:] ") else {
             continue;
@@ -176,8 +211,17 @@ fn check_signature(path: &Path, signature: &[u8]) -> Result<String, String> {
             Some("EXPSIG" | "EXPKEYSIG" | "REVKEYSIG") => {
                 return Err("Строк дії підпису або ключа минув, або ключ відкликано.".into());
             }
+            // GPG reports the owner trust level only for locally held keys; a key that is
+            // not in the keyring cannot be trusted just because VALIDSIG was emitted.
+            Some("TRUST_UNDEFINED" | "TRUST_NEVER") => untrusted = true,
             _ => {}
         }
+    }
+    if untrusted {
+        return Err(
+            "Ключ підписанта не є довіреним (не є власником ключу в локальному ключовому сховищі)."
+                .into(),
+        );
     }
     if missing_key {
         return Err("Відкритий ключ підписанта відсутній у GnuPG.".into());

@@ -9,8 +9,11 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, Sender},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, Sender},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -77,6 +80,10 @@ struct ViewState {
     counts: [i32; 5],
     last_progress: HashMap<String, (u64, Instant)>,
     connected: bool,
+    /// Moment after which a shown toast is dismissed automatically.
+    toast_clear_at: Option<Instant>,
+    /// Generation counter for URL probing; only the latest edit may update the form.
+    url_probe_generation: Arc<AtomicU64>,
 }
 
 impl ViewState {
@@ -117,13 +124,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         counts: [0; 5],
         last_progress: HashMap::new(),
         connected: false,
+        toast_clear_at: None,
+        url_probe_generation: Arc::new(AtomicU64::new(0)),
     }));
 
     window.show().unwrap();
 
     // Pump engine events on the UI thread so Slint state stays single-threaded.
+    // `slint::Timer` stops when it is dropped, so keep it alive until the event loop ends.
     let pump_state = state.clone();
-    slint::Timer::default().start(
+    let pump_timer = slint::Timer::default();
+    pump_timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(150),
         move || {
@@ -150,7 +161,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             w.set_add_password("".into());
             w.set_add_sha256("".into());
             w.set_add_signature_path("".into());
-            w.set_add_range_length(0);
             w.set_add_resume(false);
             w.set_add_resume_available(false);
             w.set_add_url_error("".into());
@@ -164,12 +174,42 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let state_cb = state.clone();
+    window.on_settings_requested(move || {
+        if let Ok(view) = state_cb.lock() {
+            let w = view.ui();
+            w.set_set_dir(view.settings.directory.to_string_lossy().to_string().into());
+            w.set_set_connections(view.settings.connections as i32);
+            w.set_set_speed(view.settings.max_speed_kib as i32);
+            w.set_set_ua(view.settings.default_user_agent.clone().into());
+            w.set_set_start_now(view.settings.start_now);
+            w.set_set_auto_resume(view.settings.auto_resume);
+            w.set_set_error("".into());
+            w.set_settings_dialog(true);
+        }
+    });
+
+    let state_cb = state.clone();
     window.on_empty_add_requested(move || {
         if let Ok(view) = state_cb.lock() {
             let w = view.ui();
             w.set_add_dir(w.get_set_dir());
             w.set_add_url("".into());
             w.set_add_name("".into());
+            w.set_add_mirrors("".into());
+            w.set_add_user_agent("".into());
+            w.set_add_referer("".into());
+            w.set_add_username("".into());
+            w.set_add_password("".into());
+            w.set_add_sha256("".into());
+            w.set_add_signature_path("".into());
+            w.set_add_range_length_text("".into());
+            w.set_add_resume(false);
+            w.set_add_resume_available(false);
+            w.set_add_url_error("".into());
+            w.set_add_sha_error("".into());
+            w.set_add_link_warning("".into());
+            w.set_add_range_status("".into());
+            w.set_add_error("".into());
             w.set_add_submit_enabled(w.get_can_add());
             w.set_add_dialog(true);
         }
@@ -177,8 +217,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let state_cb = state.clone();
     window.on_filter_changed(move |index: i32| {
-        if let Ok(mut view) = state_cb.lock() {
-            view.filter = Filter::ITEMS[index as usize];
+        if let Ok(mut view) = state_cb.lock()
+            && let Some(filter) = Filter::ITEMS.get(index as usize)
+        {
+            view.filter = *filter;
             view.ui().set_filter(index);
             render(&mut view);
         }
@@ -215,7 +257,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
                 Status::Complete => {
-                    let _ = open_download(&item.path, true);
+                    let _ = open_download(&item.path, false);
                 }
                 Status::Removed => {}
             }
@@ -297,22 +339,36 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let state_cb = state.clone();
     window.on_add_browse_dir(move || {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder()
-            && let Ok(view) = state_cb.lock()
-        {
-            view.ui()
-                .set_add_dir(folder.to_string_lossy().to_string().into());
-        }
+        // Блокуючий діалог виконуємо в окремому потоці, щоб UI не глухий.
+        let state_cb = state_cb.clone();
+        thread::spawn(move || {
+            let folder = rfd::FileDialog::new().pick_folder();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(folder) = folder
+                    && let Ok(view) = state_cb.lock()
+                {
+                    view.ui()
+                        .set_add_dir(folder.to_string_lossy().to_string().into());
+                }
+            });
+        });
     });
 
     let state_cb = state.clone();
     window.on_add_browse_signature(move || {
-        if let Some(path) = rfd::FileDialog::new().pick_file()
-            && let Ok(view) = state_cb.lock()
-        {
-            view.ui()
-                .set_add_signature_path(path.to_string_lossy().to_string().into());
-        }
+        // Блокуючий діалог виконуємо в окремому потоці, щоб UI не глухий.
+        let state_cb = state_cb.clone();
+        thread::spawn(move || {
+            let path = rfd::FileDialog::new().pick_file();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(path) = path
+                    && let Ok(view) = state_cb.lock()
+                {
+                    view.ui()
+                        .set_add_signature_path(path.to_string_lossy().to_string().into());
+                }
+            });
+        });
     });
 
     let state_cb = state.clone();
@@ -328,26 +384,44 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let ui = view.ui();
             let url = ui.get_add_url().trim().to_string();
             let valid = engine::validate_url(&url).is_ok();
-            ui.set_add_url_error(if valid {
+            ui.set_add_url_error(if url.is_empty() || valid {
                 "".into()
             } else {
                 "Дайте дійсну URL".into()
             });
+            ui.set_add_submit_enabled(view.ui().get_can_add() && valid && !url.is_empty());
+            let probe_state = view.url_probe_generation.clone();
+            let generation = probe_state.fetch_add(1, Ordering::Relaxed);
             drop(view);
-            if !valid {
+            if !valid || url.is_empty() {
                 return;
             }
-            let http = probe_http_options(&ui);
+            let http = match probe_http_options(&ui) {
+                Ok(http) => http,
+                Err(message) => {
+                    ui.set_add_url_error(message.into());
+                    return;
+                }
+            };
             let weak = ui.as_weak();
             let url_for_thread = url;
             thread::spawn(move || {
+                // Debounce: даємо користувачеві час дописати посилання.
+                thread::sleep(Duration::from_millis(300));
+                if probe_state.load(Ordering::Relaxed) != generation {
+                    return;
+                }
                 let check = crate::probe::check(&url_for_thread, &http);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak.upgrade() else { return };
+                    // Застосовуємо результат лише якщо це все ще актуальна URL.
+                    if probe_state.load(Ordering::Relaxed) != generation {
+                        return;
+                    }
                     match check.range_support {
                         crate::probe::RangeSupport::Available(length) => {
                             w.set_add_resume_available(true);
-                            w.set_add_range_length(length as i32);
+                            w.set_add_range_length_text(length.to_string().into());
                             w.set_add_range_status(
                                 format!("Підтримка докачування: {}", bytes(length)).into(),
                             );
@@ -355,13 +429,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         crate::probe::RangeSupport::Unavailable => {
                             w.set_add_resume_available(false);
-                            w.set_add_range_length(0);
+                            w.set_add_resume(false);
+                            w.set_add_range_length_text("".into());
                             w.set_add_range_status("Докачування не підтримується".into());
                             w.set_add_link_warning("".into());
                         }
                         crate::probe::RangeSupport::Unknown => {
                             w.set_add_resume_available(false);
-                            w.set_add_range_length(0);
+                            w.set_add_resume(false);
+                            w.set_add_range_length_text("".into());
                             w.set_add_range_status("Статус докачування невідомий".into());
                         }
                     }
@@ -428,12 +504,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let state_cb = state.clone();
     window.on_settings_browse_dir(move || {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder()
-            && let Ok(view) = state_cb.lock()
-        {
-            view.ui()
-                .set_set_dir(folder.to_string_lossy().to_string().into());
-        }
+        // Блокуючий діалог виконуємо в окремому потоці, щоб UI не глухий.
+        let state_cb = state_cb.clone();
+        thread::spawn(move || {
+            let folder = rfd::FileDialog::new().pick_folder();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(folder) = folder
+                    && let Ok(view) = state_cb.lock()
+                {
+                    view.ui()
+                        .set_set_dir(folder.to_string_lossy().to_string().into());
+                }
+            });
+        });
     });
 
     let state_cb = state.clone();
@@ -455,12 +538,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let gid = view.ui().get_login_gid().to_string();
                     view.ui().set_login_dialog(false);
                     drop(view);
-                    let _ = state_cb.lock().unwrap().actions.send(Action::Retry {
-                        gid,
-                        login: Some(login),
-                    });
+                    if let Ok(view) = state_cb.lock() {
+                        let _ = view.actions.send(Action::Retry {
+                            gid,
+                            login: Some(login),
+                        });
+                    }
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    view.ui()
+                        .set_login_error("Введіть ім’я користувача і пароль.".into());
+                }
                 Err(error) => {
                     view.ui().set_login_error(error.into());
                 }
@@ -481,25 +569,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let gid = view.ui().get_confirm_gid().to_string();
             view.ui().set_confirm_dialog(false);
             drop(view);
-            let _ = state_cb.lock().unwrap().actions.send(Action::Remove(gid));
+            if let Ok(view) = state_cb.lock() {
+                let _ = view.actions.send(Action::Remove(gid));
+            }
         }
     });
 
     slint::run_event_loop().unwrap();
 
+    drop(pump_timer);
     let _ = actions.send(Action::Shutdown);
     let _ = join.join();
     Ok(())
 }
 
-fn probe_http_options(window: &MainWindow) -> crate::probe::HttpOptions {
+fn probe_http_options(window: &MainWindow) -> Result<crate::probe::HttpOptions, String> {
     crate::probe::HttpOptions::new(
         &window.get_add_user_agent(),
         &window.get_add_referer(),
         &window.get_add_username(),
         &window.get_add_password(),
     )
-    .unwrap_or_default()
+    .map_err(|message| message.to_string())
 }
 
 fn build_add_spec(view: &ViewState) -> Result<Spec, String> {
@@ -510,7 +601,7 @@ fn build_add_spec(view: &ViewState) -> Result<Spec, String> {
     let connections = w.get_add_connections() as u8;
     let speed = w.get_add_speed() as u32;
     let mirrors = w.get_add_mirrors().to_string();
-    let http = probe_http_options(&w);
+    let http = probe_http_options(&w)?;
     let sha = w.get_add_sha256().to_string();
 
     let mut spec =
@@ -534,9 +625,8 @@ fn build_add_spec(view: &ViewState) -> Result<Spec, String> {
         if !w.get_add_resume_available() {
             return Err("Підтримку докачування для цього посилання ще не підтверджено.".into());
         }
-        spec = spec
-            .resume_existing(w.get_add_range_length() as u64)
-            .map_err(|e| e.to_string())?;
+        let length: u64 = w.get_add_range_length_text().trim().parse().unwrap_or(0);
+        spec = spec.resume_existing(length).map_err(|e| e.to_string())?;
     } else {
         spec = spec.with_auto_resume(view.settings.auto_resume);
     }
@@ -550,13 +640,18 @@ fn pump(view: &mut ViewState, events: &mut Receiver<Event>) {
             Event::Snapshot(downloads) => {
                 view.connected = true;
                 view.downloads = downloads;
+                let can_add = view.ui().get_can_add();
+                let url = view.ui().get_add_url().trim().to_string();
                 view.ui().set_can_add(true);
                 view.ui().set_show_reconnect(false);
-                view.ui().set_add_submit_enabled(true);
+                view.ui().set_add_submit_enabled(
+                    can_add && !url.is_empty() && engine::validate_url(&url).is_ok(),
+                );
                 render(view);
             }
             Event::Offline(message) => {
                 view.connected = false;
+                view.toast_clear_at = Some(Instant::now() + Duration::from_secs(4));
                 view.ui().set_footer_status(message.clone().into());
                 view.ui().set_show_reconnect(true);
                 view.ui().set_can_add(false);
@@ -564,9 +659,17 @@ fn pump(view: &mut ViewState, events: &mut Receiver<Event>) {
                 view.ui().set_toast(message.into());
             }
             Event::Notice(message) => {
+                view.toast_clear_at = Some(Instant::now() + Duration::from_secs(4));
                 view.ui().set_toast(message.into());
             }
         }
+    }
+    // Toast зникає автоматично, а не висить до кінця роботи додатка.
+    if let Some(clear_at) = view.toast_clear_at
+        && Instant::now() >= clear_at
+    {
+        view.ui().set_toast("".into());
+        view.toast_clear_at = None;
     }
     if view.connected {
         render_footer(view);
@@ -594,7 +697,10 @@ fn render(view: &mut ViewState) {
     let connected = view.connected;
     let mut last_progress = std::mem::take(&mut view.last_progress);
     last_progress.retain(|gid, _| downloads.iter().any(|i| i.gid == *gid));
-    for item in downloads.iter().filter(|i| i.status == Status::Active) {
+    for item in downloads
+        .iter()
+        .filter(|i| matches!(i.status, Status::Active | Status::Waiting))
+    {
         let progress = last_progress
             .entry(item.gid.clone())
             .or_insert((item.completed, Instant::now()));
@@ -720,10 +826,8 @@ fn to_item(item: &Download, connected: bool, waiting_for_connection: bool) -> Do
     };
     let show_progress = item.status.is_live();
     let (action_glyph, action_enabled, show_action) = match item.status {
-        Status::Active | Status::Waiting => {
-            ("⏸", connected || item.status == Status::Complete, true)
-        }
-        Status::Paused => ("▶", connected || item.status == Status::Complete, true),
+        Status::Active | Status::Waiting => ("⏸", connected, true),
+        Status::Paused => ("▶", connected, true),
         Status::Verifying => ("", false, false),
         Status::Complete => ("✓", true, true),
         Status::Error => ("⟳", connected, true),
@@ -778,17 +882,18 @@ fn open_download(path: &str, folder: bool) -> io::Result<()> {
     {
         std::process::Command::new("open").arg(&target).spawn()?;
     }
-    #[cfg(not(target_os = "macos"))]
+    // `explorer.exe` безпечніший за `cmd /C start`: не потребує екранування спецсимволів cmd.
+    #[cfg(windows)]
     {
-        let mut command = if cfg!(windows) {
-            let mut c = std::process::Command::new("cmd");
-            c.arg("/C").arg("start").arg("");
-            c
-        } else {
-            std::process::Command::new("xdg-open")
-        };
-        command.arg(&target);
-        command.spawn()?;
+        std::process::Command::new("explorer.exe")
+            .arg(&target)
+            .spawn()?;
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()?;
     }
     Ok(())
 }

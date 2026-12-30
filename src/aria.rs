@@ -124,7 +124,10 @@ impl RuntimeSession {
         let directory = std::env::temp_dir().join(format!("potik-{}", random_hex::<12>()?));
         crate::platform::create_dir_all(&directory)?;
         let session = Self(directory.join("queue.session"));
-        File::options().append(true).open(session.path())?;
+        File::options()
+            .create(true)
+            .append(true)
+            .open(session.path())?;
         Ok(session)
     }
 

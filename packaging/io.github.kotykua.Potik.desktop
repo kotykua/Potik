@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Potik
+GenericName=Download Manager
+Comment=Download manager powered by aria2
+Exec=potik %U
+Icon=io.github.kotykua.Potik
+Terminal=false
+Categories=Network;FileTransfer;
+StartupNotify=true
