@@ -164,10 +164,10 @@ jobs:
           base="potik-${tag}-${{ matrix.arch }}-linux-gnu"
           export ARCH="${{ matrix.arch }}"
           out="dist/${base}.AppImage"
-          # gzip, бо legacy-runtime може не вміти zstd
-          tools/squashfs-root/AppRun -n --comp gzip \
+                    tools/squashfs-root/AppRun -n \
             --runtime-file tools/runtime-fuse3 \
             AppDir "$out"
+
           chmod 755 "$out"
 
           # smoke-тест без FUSE: образ мусить розпаковуватись
