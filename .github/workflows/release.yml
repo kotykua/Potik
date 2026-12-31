@@ -22,8 +22,8 @@ env:
 
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
-  CARGO_PROFILE_RELEASE_LTO: "fat"
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+  CARGO_PROFILE_RELEASE_LTO: "thin"          # було "fat" (прискорює в 2-4 рази)
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"  # було "1" (компілює у 16 потоків)
   CARGO_PROFILE_RELEASE_STRIP: "symbols"
   CARGO_PROFILE_RELEASE_DEBUG: "none"
   CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "false"
@@ -55,22 +55,13 @@ jobs:
           persist-credentials: false
 
       - name: Системні залежності
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            libfontconfig1-dev \
-            libx11-xcb1 \
-            libx11-dev \
-            libxcb1-dev \
-            libxkbcommon0 \
-            libxkbcommon-dev \
-            libinput10 \
-            libinput-dev \
-            libgbm1 \
-            libgbm-dev \
-            libwayland-dev
+        uses: awalsh128/cache-apt-pkgs-action@latest
+        with:
+          packages: >-
+            build-essential pkg-config libfontconfig1-dev libx11-xcb1 libx11-dev
+            libxcb1-dev libxkbcommon0 libxkbcommon-dev libinput10 libinput-dev
+            libgbm1 libgbm-dev libwayland-dev
+          version: 1.0
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
@@ -133,7 +124,15 @@ jobs:
           EOF
           chmod 755 "$appdir/AppRun"
 
+      - name: Кеш AppImage tools
+        id: cache-tools
+        uses: actions/cache@v4
+        with:
+          path: tools
+          key: appimage-tools-1.9.1-${{ matrix.arch }}
+
       - name: appimagetool і runtime (fuse3)
+        if: steps.cache-tools.outputs.cache-hit != 'true'
         run: |
           set -eu
           mkdir -p tools
@@ -189,7 +188,7 @@ jobs:
             runner: macos-latest
             arch: aarch64
           - target: x86_64-apple-darwin
-            runner: macos-15-intel
+            runner: macos-latest # було macos-15-intel (arm64-раннер крос-компілює x86_64)
             arch: x86_64
     steps:
       - uses: actions/checkout@v7.0.1
@@ -310,7 +309,7 @@ jobs:
           UninstallDisplayIcon={app}\potik.exe
           OutputDir=dist
           OutputBaseFilename=$name-setup
-          Compression=lzma2/max
+          Compression=lzma2/fast  ; було lzma2/max
           SolidCompression=yes
           WizardStyle=modern
           ArchitecturesAllowed=${{ matrix.iscc_arch }}
@@ -349,4 +348,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.event.release.tag_name || inputs.tag }}"
-          Get-ChildItem dist -File | ForEach-Object { gh release upload $tag $_.FullName --clobber --repo "${{ github.repository }}" }
+          gh release upload $tag (Get-ChildItem dist -File).FullName --clobber --repo "${{ github.repository }}"
