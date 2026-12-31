@@ -155,7 +155,7 @@ jobs:
           (cd tools && ./appimagetool.AppImage --appimage-extract > /dev/null)
 
           curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o tools/runtime-fuse3 \
-            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-fuse3-${arch}"
+            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${arch}"
 
       - name: Збірка AppImage (fuse3)
         run: |
@@ -319,7 +319,7 @@ jobs:
           UninstallDisplayIcon={app}\potik.exe
           OutputDir=dist
           OutputBaseFilename=$name-setup
-          Compression=lzma2/fast  ; було lzma2/max
+          Compression=lzma2/fast
           SolidCompression=yes
           WizardStyle=modern
           ArchitecturesAllowed=${{ matrix.iscc_arch }}
