@@ -57,9 +57,7 @@ jobs:
       - name: Системні залежності
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            desktop-file-utils
+          sudo apt-get install -y --no-install-recommends build-essential
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
@@ -122,7 +120,7 @@ jobs:
           EOF
           chmod 755 "$appdir/AppRun"
 
-      - name: appimagetool і runtime (fuse2/fuse3)
+      - name: appimagetool і runtime (fuse3)
         run: |
           set -eu
           mkdir -p tools
@@ -134,34 +132,29 @@ jobs:
           # розпаковуємо, щоб не залежати від FUSE на раннері
           (cd tools && ./appimagetool.AppImage --appimage-extract > /dev/null)
 
-          # legacy-runtime у двох варіантах: під libfuse2 і під libfuse3
-          for flavor in fuse2 fuse3; do
-            curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o "tools/runtime-${flavor}" \
-              "https://github.com/AppImage/type2-runtime/releases/download/old/runtime-${flavor}-${arch}"
-          done
+          curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o tools/runtime-fuse3 \
+            "https://github.com/AppImage/type2-runtime/releases/download/old/runtime-fuse3-${arch}"
 
-      - name: Збірка AppImage (fuse2 і fuse3)
+      - name: Збірка AppImage (fuse3)
         run: |
           set -eu
           tag="${{ github.event.release.tag_name || inputs.tag }}"
           base="potik-${tag}-${{ matrix.arch }}-linux-gnu"
           export ARCH="${{ matrix.arch }}"
-          for flavor in fuse2 fuse3; do
-            out="dist/${base}-${flavor}.AppImage"
-            # gzip, бо legacy-runtime може не вміти zstd
-            tools/squashfs-root/AppRun -n --comp gzip \
-              --runtime-file "tools/runtime-${flavor}" \
-              AppDir "$out"
-            chmod 755 "$out"
+          out="dist/${base}.AppImage"
+          # gzip, бо legacy-runtime може не вміти zstd
+          tools/squashfs-root/AppRun -n --comp gzip \
+            --runtime-file tools/runtime-fuse3 \
+            AppDir "$out"
+          chmod 755 "$out"
 
-            # smoke-тест без FUSE: образ мусить розпаковуватись
-            tmp="$(mktemp -d)"
-            (cd "$tmp" && "$GITHUB_WORKSPACE/$out" --appimage-extract > /dev/null)
-            test -x "$tmp/squashfs-root/usr/bin/potik"
-            rm -rf "$tmp"
+          # smoke-тест без FUSE: образ мусить розпаковуватись
+          tmp="$(mktemp -d)"
+          (cd "$tmp" && "$GITHUB_WORKSPACE/$out" --appimage-extract > /dev/null)
+          test -x "$tmp/squashfs-root/usr/bin/potik"
+          rm -rf "$tmp"
 
-            (cd dist && sha256sum "${base}-${flavor}.AppImage" > "${base}-${flavor}.AppImage.sha256")
-          done
+          (cd dist && sha256sum "${base}.AppImage" > "${base}.AppImage.sha256")
 
       - name: Залити в реліз
         env:
@@ -202,7 +195,7 @@ jobs:
       - name: cargo build --release
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
-      - name: Пакування
+      - name: Пакування (zip + dmg)
         run: |
           set -eu
           tag="${{ github.event.release.tag_name || inputs.tag }}"
@@ -213,21 +206,41 @@ jobs:
           for f in LICENSE README.md; do
             if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
           done
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+
+          # zip через ditto — зберігає права виконуваності
+          ditto -c -k --keepParent "dist/$name" "dist/$name.zip"
+
+          # dmg — вбудований hdiutil, без сторонніх тулів
+          hdiutil create -volname "Potik $tag" -srcfolder "dist/$name" \
+            -ov -format UDZO "dist/$name.dmg"
+
+          (cd dist && shasum -a 256 "$name.zip" > "$name.zip.sha256")
+          (cd dist && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
 
       - name: Залити в реліз
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/*.zip dist/*.dmg dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
 
   windows:
-    name: x86_64-pc-windows-msvc
-    runs-on: windows-latest
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            arch: x86_64
+            iscc_arch: x64compatible
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            arch: aarch64
+            iscc_arch: arm64
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -236,28 +249,86 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          key: x86_64-pc-windows-msvc
+          key: ${{ matrix.target }}
 
       - name: cargo build --release
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked --target "${{ matrix.target }}"
 
-      - name: Пакування
+      - name: Встановити Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Пакування (zip)
         shell: pwsh
         run: |
           $tag = "${{ github.event.release.tag_name || inputs.tag }}"
-          $name = "potik-$tag-x86_64-windows-msvc"
+          $name = "potik-$tag-${{ matrix.arch }}-windows-msvc"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
-          Copy-Item "target/x86_64-pc-windows-msvc/release/potik.exe" "dist/$name/potik.exe"
+          Copy-Item "target/${{ matrix.target }}/release/potik.exe" "dist/$name/potik.exe"
           foreach ($f in @("LICENSE", "README.md")) {
             if (Test-Path $f) { Copy-Item $f "dist/$name/" }
           }
           Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip" -Force
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name.zip" | Set-Content -Encoding ascii "dist/$name.zip.sha256"
+
+      - name: Інсталятор (Inno Setup)
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.release.tag_name || inputs.tag }}"
+          $version = $tag -replace '^v', ''
+          $name = "potik-$tag-${{ matrix.arch }}-windows-msvc"
+
+          $iss = @"
+          [Setup]
+          AppId={{B7E64F10-52C9-4D3A-9E8B-1C4A6D2F70E3}
+          AppName=Potik
+          AppVersion=$version
+          AppPublisher=kotykua
+          AppPublisherURL=https://github.com/${{ github.repository }}
+          AppSupportURL=https://github.com/${{ github.repository }}/issues
+          DefaultDirName={autopf}\Potik
+          DefaultGroupName=Potik
+          DisableProgramGroupPage=yes
+          UninstallDisplayIcon={app}\potik.exe
+          OutputDir=dist
+          OutputBaseFilename=$name-setup
+          Compression=lzma2/max
+          SolidCompression=yes
+          WizardStyle=modern
+          ArchitecturesAllowed=${{ matrix.iscc_arch }}
+          ArchitecturesInstallIn64BitMode=${{ matrix.iscc_arch }}
+          PrivilegesRequiredOverridesAllowed=dialog
+
+          [Tasks]
+          Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+          [Files]
+          Source: "dist\$name\potik.exe"; DestDir: "{app}"; Flags: ignoreversion
+          Source: "dist\$name\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+          Source: "dist\$name\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+
+          [Icons]
+          Name: "{autoprograms}\Potik"; Filename: "{app}\potik.exe"
+          Name: "{autodesktop}\Potik"; Filename: "{app}\potik.exe"; Tasks: desktopicon
+          "@
+          Set-Content -Path installer.iss -Value $iss -Encoding ascii
+
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe не знайдено" }
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $hash = (Get-FileHash "dist/$name-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name-setup.exe" | Set-Content -Encoding ascii "dist/$name-setup.exe.sha256"
 
       - name: Залити в реліз
         shell: pwsh
