@@ -83,7 +83,6 @@ jobs:
       - name: cargo build --release
         env:
           RUSTFLAGS: "-C target-cpu=${{ matrix.cpu }} -C link-arg=-Wl,-O1 -C link-arg=-Wl,--as-needed"
-          RUST_FONTCONFIG_DLOPEN: on
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
       - name: Перевірка портабельності
