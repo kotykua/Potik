@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Тег релізу, у який покласти бінарники
+        description: Release tag to upload binaries to
         required: true
         type: string
 
@@ -22,8 +22,8 @@ env:
 
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
-  CARGO_PROFILE_RELEASE_LTO: "thin"          # було "fat" (прискорює в 2-4 рази)
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"  # було "1" (компілює у 16 потоків)
+  CARGO_PROFILE_RELEASE_LTO: "thin"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
   CARGO_PROFILE_RELEASE_STRIP: "symbols"
   CARGO_PROFILE_RELEASE_DEBUG: "none"
   CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "false"
@@ -54,7 +54,7 @@ jobs:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
 
-      - name: Системні залежності
+      - name: System dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -86,19 +86,19 @@ jobs:
           RUSTFLAGS: "-C target-cpu=${{ matrix.cpu }} -C link-arg=-Wl,-O1 -C link-arg=-Wl,--as-needed"
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
-      - name: Перевірка портабельності
+      - name: Portability check
         run: |
           bin="target/${{ matrix.target }}/release/potik"
           file "$bin"
           need=$(objdump -T "$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/GLIBC_//' | sort -V | tail -1)
           limit=2.39
-          echo "Мінімальна glibc: ${need:-немає}"
+          echo "Minimum glibc: ${need:-none}"
           if [ -n "$need" ] && [ "$(printf '%s\n%s\n' "$need" "$limit" | sort -V | tail -1)" != "$limit" ]; then
-            echo "::error::Бінарник вимагає glibc $need, а очікуємо не новішу за $limit"
+            echo "::error::Binary requires glibc $need, but expected no newer than $limit"
             exit 1
           fi
 
-      - name: Пакування
+      - name: Package
         run: |
           tag="${{ github.event.release.tag_name || inputs.tag }}"
           name="potik-${tag}-${{ matrix.arch }}-linux-gnu"
@@ -111,7 +111,7 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
-      - name: AppDir для AppImage
+      - name: AppDir for AppImage
         run: |
           set -eu
           appdir=AppDir
@@ -134,14 +134,14 @@ jobs:
           EOF
           chmod 755 "$appdir/AppRun"
 
-      - name: Кеш AppImage tools
+      - name: Cache AppImage tools
         id: cache-tools
         uses: actions/cache@v6
         with:
           path: tools
           key: appimage-tools-1.9.1-${{ matrix.arch }}
 
-      - name: appimagetool і runtime (fuse3)
+      - name: appimagetool and runtime (fuse3)
         if: steps.cache-tools.outputs.cache-hit != 'true'
         run: |
           set -eu
@@ -151,13 +151,12 @@ jobs:
           curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o tools/appimagetool.AppImage \
             "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${arch}.AppImage"
           chmod 755 tools/appimagetool.AppImage
-          # розпаковуємо, щоб не залежати від FUSE на раннері
           (cd tools && ./appimagetool.AppImage --appimage-extract > /dev/null)
 
           curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o tools/runtime-fuse3 \
             "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${arch}"
 
-      - name: Збірка AppImage (fuse3)
+      - name: Build AppImage (fuse3)
         run: |
           set -eu
           tag="${{ github.event.release.tag_name || inputs.tag }}"
@@ -170,7 +169,6 @@ jobs:
 
           chmod 755 "$out"
 
-          # smoke-тест без FUSE: образ мусить розпаковуватись
           tmp="$(mktemp -d)"
           (cd "$tmp" && "$GITHUB_WORKSPACE/$out" --appimage-extract > /dev/null)
           test -x "$tmp/squashfs-root/usr/bin/potik"
@@ -178,7 +176,7 @@ jobs:
 
           (cd dist && sha256sum "${base}.AppImage" > "${base}.AppImage.sha256")
 
-      - name: Залити в реліз
+      - name: Upload to release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -198,7 +196,7 @@ jobs:
             runner: macos-latest
             arch: aarch64
           - target: x86_64-apple-darwin
-            runner: macos-latest # було macos-15-intel (arm64-раннер крос-компілює x86_64)
+            runner: macos-latest
             arch: x86_64
     steps:
       - uses: actions/checkout@v7.0.1
@@ -217,7 +215,7 @@ jobs:
       - name: cargo build --release
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
-      - name: Пакування (zip + dmg)
+      - name: Package (zip + dmg)
         run: |
           set -eu
           tag="${{ github.event.release.tag_name || inputs.tag }}"
@@ -229,17 +227,15 @@ jobs:
             if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
           done
 
-          # zip через ditto — зберігає права виконуваності
           ditto -c -k --keepParent "dist/$name" "dist/$name.zip"
 
-          # dmg — вбудований hdiutil, без сторонніх тулів
           hdiutil create -volname "Potik $tag" -srcfolder "dist/$name" \
             -ov -format UDZO "dist/$name.dmg"
 
           (cd dist && shasum -a 256 "$name.zip" > "$name.zip.sha256")
           (cd dist && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
 
-      - name: Залити в реліз
+      - name: Upload to release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -280,11 +276,11 @@ jobs:
       - name: cargo build --release
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
-      - name: Встановити Inno Setup
+      - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
 
-      - name: Пакування (zip)
+      - name: Package (zip)
         shell: pwsh
         run: |
           $tag = "${{ github.event.release.tag_name || inputs.tag }}"
@@ -298,7 +294,7 @@ jobs:
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name.zip" | Set-Content -Encoding ascii "dist/$name.zip.sha256"
 
-      - name: Інсталятор (Inno Setup)
+      - name: Installer (Inno Setup)
         shell: pwsh
         run: |
           $tag = "${{ github.event.release.tag_name || inputs.tag }}"
@@ -345,14 +341,14 @@ jobs:
             $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
               Where-Object { Test-Path $_ } | Select-Object -First 1
           }
-          if (-not $iscc) { throw "ISCC.exe не знайдено" }
+          if (-not $iscc) { throw "ISCC.exe not found" }
           & $iscc installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $hash = (Get-FileHash "dist/$name-setup.exe" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name-setup.exe" | Set-Content -Encoding ascii "dist/$name-setup.exe.sha256"
 
-      - name: Залити в реліз
+      - name: Upload to release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
