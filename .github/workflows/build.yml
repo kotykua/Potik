@@ -1,23 +1,28 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Тег релізу, у який покласти архіви
-        required: true
+        description: Мітка версії в назвах артефактів (необов'язково)
+        required: false
+        default: ""
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  group: build-${{ github.event.release.tag_name || inputs.tag || github.ref }}
   cancel-in-progress: false
 
 env:
+  # Мітка для назв: тег релізу → введений tag → гілка/тег запуску
+  LABEL: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # Перекриваємо fat LTO / codegen-units=1 з Cargo.toml — швидша збірка в CI
@@ -35,8 +40,6 @@ jobs:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
           persist-credentials: false
 
       - name: Системні залежності
@@ -102,8 +105,7 @@ jobs:
       - name: Пакування (tar.gz)
         run: |
           set -eu
-          tag="${{ github.event.release.tag_name || inputs.tag }}"
-          name="potik-${tag}-${{ matrix.arch }}-linux-gnu"
+          name="potik-${LABEL}-${{ matrix.arch }}-linux-gnu"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/potik" "dist/$name/potik"
           chmod 755 "dist/$name/potik"
@@ -113,19 +115,23 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
-      - name: Залити в реліз
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Артефакт
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: potik-${{ env.LABEL }}-${{ matrix.arch }}-linux-gnu
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
 
   # ── macOS: Intel + Apple Silicon → .zip ─────────────────────
   macos:
     name: ${{ matrix.target }}
     runs-on: macos-latest   # arm64-раннер крос-компілює обидві архітектури
     timeout-minutes: 45
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -137,7 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
@@ -155,8 +161,7 @@ jobs:
       - name: Пакування (zip)
         run: |
           set -eu
-          tag="${{ github.event.release.tag_name || inputs.tag }}"
-          name="potik-${tag}-${{ matrix.arch }}-macos"
+          name="potik-${LABEL}-${{ matrix.arch }}-macos"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/potik" "dist/$name/potik"
           chmod 755 "dist/$name/potik"
@@ -167,19 +172,23 @@ jobs:
           ditto -c -k --keepParent "dist/$name" "dist/$name.zip"
           (cd dist && shasum -a 256 "$name.zip" > "$name.zip.sha256")
 
-      - name: Залити в реліз
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" dist/*.zip dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Артефакт
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: potik-${{ env.LABEL }}-${{ matrix.arch }}-macos
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
 
   # ── Windows: x64 + ARM64 → .zip ─────────────────────────────
   windows:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -193,7 +202,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
@@ -211,8 +220,7 @@ jobs:
       - name: Пакування (zip)
         shell: pwsh
         run: |
-          $tag = "${{ github.event.release.tag_name || inputs.tag }}"
-          $name = "potik-$tag-${{ matrix.arch }}-windows-msvc"
+          $name = "potik-$env:LABEL-${{ matrix.arch }}-windows-msvc"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/potik.exe" "dist/$name/potik.exe"
           foreach ($f in @("LICENSE", "README.md")) {
@@ -222,10 +230,14 @@ jobs:
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name.zip" | Set-Content -Encoding ascii "dist/$name.zip.sha256"
 
-      - name: Залити в реліз
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = "${{ github.event.release.tag_name || inputs.tag }}"
-          gh release upload $tag (Get-ChildItem dist -File).FullName --clobber --repo "${{ github.repository }}"
+      - name: Артефакт
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: potik-${{ env.LABEL }}-${{ matrix.arch }}-windows-msvc
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
