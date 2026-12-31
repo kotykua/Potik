@@ -57,15 +57,20 @@ jobs:
       - name: Системні залежності
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential \
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
             libfontconfig1-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev \
-            libxrender-dev libxfixes-dev libxext-dev libgl1-mesa-dev libegl1-mesa-dev \
-            libgbm-dev libinput-dev libudev-dev libwayland-dev libwayland-cursor-dev \
-            libxcb-shm0-dev libxcb-xfixes0-dev libxcb-render0-dev libxcb-icccm4-dev \
-            libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev libxcb-shape0-dev \
-            libxcb-xinerama0-dev libxcb-composite0-dev libxcb-xkb-dev libx11-xcb-dev
+            libx11-xcb1 \
+            libx11-dev \
+            libxcb1-dev \
+            libxkbcommon0 \
+            libxkbcommon-dev \
+            libinput10 \
+            libinput-dev \
+            libgbm1 \
+            libgbm-dev \
+            libwayland-dev
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
@@ -78,6 +83,7 @@ jobs:
       - name: cargo build --release
         env:
           RUSTFLAGS: "-C target-cpu=${{ matrix.cpu }} -C link-arg=-Wl,-O1 -C link-arg=-Wl,--as-needed"
+          RUST_FONTCONFIG_DLOPEN: on
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
       - name: Перевірка портабельності
@@ -141,7 +147,7 @@ jobs:
           (cd tools && ./appimagetool.AppImage --appimage-extract > /dev/null)
 
           curl -fL --proto '=https' --proto-redir '=https' --retry 3 -o tools/runtime-fuse3 \
-            "https://github.com/AppImage/type2-runtime/releases/download/old/runtime-fuse3-${arch}"
+            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-fuse3-${arch}"
 
       - name: Збірка AppImage (fuse3)
         run: |
