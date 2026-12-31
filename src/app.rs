@@ -924,6 +924,21 @@ fn to_item(item: &Download, connected: bool, waiting_for_connection: bool) -> Do
         Status::Removed => unreachable!(),
     };
 
+    let progress_text = if item.total > 0 && item.completed < item.total {
+        let percent = item.completed * 100 / item.total;
+        let mut text = format!("{}%", percent);
+        if item.speed > 0 {
+            let remaining = item.total - item.completed;
+            let secs = remaining as f64 / item.speed as f64;
+            if secs > 0.0 {
+                text.push_str(&format!(" · залишилося {}", eta_text(secs.ceil() as u64)));
+            }
+        }
+        Some(text)
+    } else {
+        None
+    };
+
     let progress = if item.total > 0 {
         (item.completed as f64 / item.total as f64) as f32
     } else if item.status == Status::Active && !waiting_for_connection {
@@ -951,6 +966,7 @@ fn to_item(item: &Download, connected: bool, waiting_for_connection: bool) -> Do
         badge_kind,
         progress,
         show_progress,
+        progress_text: progress_text.unwrap_or_default().into(),
         action_glyph: action_glyph.into(),
         action_enabled,
         show_action,
@@ -974,6 +990,36 @@ fn bytes(bytes: u64) -> String {
 
 fn speed_text(speed: u64) -> String {
     format!("{}/с", bytes(speed))
+}
+
+/// Скільки часу до кінця у зрозумілому вигляді: "5 с", "3 хв 20 с", "2 год 10 хв", "1 д 4 год".
+fn eta_text(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let minutes = (secs % 3_600) / 60;
+    let seconds = secs % 60;
+    let mut parts = Vec::new();
+    if days > 0 {
+        parts.push(format!("{days} д"));
+        if hours > 0 {
+            parts.push(format!("{hours} год"));
+        }
+    } else if hours > 0 {
+        parts.push(format!("{hours} год"));
+        if minutes > 0 {
+            parts.push(format!("{minutes} хв"));
+        }
+    } else if minutes > 0 {
+        parts.push(format!("{minutes} хв"));
+        if seconds > 0 {
+            parts.push(format!("{seconds} с"));
+        }
+    } else if seconds > 0 {
+        parts.push(format!("{seconds} с"));
+    } else {
+        parts.push("менше хвилини".into());
+    }
+    parts.join(" ")
 }
 
 fn open_download(path: &str, folder: bool) -> io::Result<()> {

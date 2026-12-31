@@ -25,6 +25,8 @@ export struct DownloadItem {
     badge-kind: int,
     progress: float,
     show-progress: bool,
+    /// Наприклад "45% · залишилося 1 хв 20 с"; порожнє, якщо розмір невідомий.
+    progress-text: string,
     action-glyph: string,
     action-enabled: bool,
     show-action: bool,
@@ -144,14 +146,24 @@ component DownloadRow inherits Rectangle {
                 font-size: 13px;
                 color: Theme.dim;
             }
-            if root.item.show-progress : Rectangle {
-                height: 5px;
-                border-radius: 3px;
-                background: Theme.accent-soft;
+            if root.item.show-progress : VerticalLayout {
+                spacing: 4px;
+                alignment: start;
                 Rectangle {
-                    width: root.item.progress < 0 ? parent.width : parent.width * max(0.0, min(1.0, root.item.progress));
+                    height: 5px;
                     border-radius: 3px;
-                    background: Theme.accent;
+                    background: Theme.accent-soft;
+                    Rectangle {
+                        width: root.item.progress < 0 ? parent.width : parent.width * max(0.0, min(1.0, root.item.progress));
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+                }
+                if root.item.progress-text != "" : Text {
+                    text: root.item.progress-text;
+                    font-size: 11px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
                 }
             }
         }
