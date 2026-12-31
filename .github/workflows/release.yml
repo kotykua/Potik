@@ -136,7 +136,7 @@ jobs:
 
       - name: Кеш AppImage tools
         id: cache-tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tools
           key: appimage-tools-1.9.1-${{ matrix.arch }}
