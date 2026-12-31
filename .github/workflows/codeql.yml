@@ -1,5 +1,3 @@
-# Статичний аналіз безпеки: Rust-код (src/, build.rs) + GitHub Actions воркфлоу.
-# Повна збірка не потрібна: CodeQL для Rust працює у режимі build-mode: none.
 name: CodeQL Advanced
 
 on:
@@ -8,11 +6,9 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "43 0 * * 1" # щопонеділка, 00:43 UTC
+    - cron: "43 0 * * 1"
   workflow_dispatch:
 
-# Нові пуші в PR скасовують застарілі скани; рани main/schedule не чіпаємо,
-# щоб не обривати завантаження SARIF-результатів.
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -23,9 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      security-events: write # завантаження результатів (SARIF)
-      packages: read         # CodeQL-паки
-      actions: read          # потрібно в приватних репозиторіях
+      security-events: write
+      packages: read
+      actions: read
       contents: read
     strategy:
       fail-fast: false
@@ -34,25 +30,22 @@ jobs:
           - language: actions
             build-mode: none
           - language: rust
-            build-mode: none # єдиний підтримуваний режим для Rust
+            build-mode: none
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # Екстрактор CodeQL сам компілює build.rs (slint-build) і proc-macro
-      # через rust-analyzer, тож потрібні лише rustup + cargo.
-      # Системні бібліотеки (fontconfig, X11, Wayland) не потрібні — лінкування немає.
       - name: Rust toolchain
         if: matrix.language == 'rust'
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # пін як у release.yml
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           toolchain: stable
 
-      - name: Кеш cargo
+      - name: Cargo cache
         if: matrix.language == 'rust'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # пін як у release.yml
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           key: codeql
 
@@ -61,7 +54,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          # default + додаткові security-запити; більше покриття (і шуму) — security-and-quality
           queries: security-extended
 
       - name: Perform CodeQL Analysis
