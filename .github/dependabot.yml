@@ -1,18 +1,11 @@
-# .github/dependabot.yml
-# Dependabot для Potik: Rust (Cargo) + GitHub Actions (release.yml).
-# Довідник усіх опцій:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
-
 version: 2
 
 updates:
-  # ── Rust: Cargo.toml + Cargo.lock у корені ──────────────────────────────
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
+      interval: "cron"
+      cronjob: "0 9 * * *"
       timezone: "Europe/Kyiv"
     open-pull-requests-limit: 5
     assignees:
@@ -22,17 +15,15 @@ updates:
       - "rust"
     commit-message:
       prefix: "chore"
-      include: "scope"            # -> chore(deps): bump ring from 0.17.14 to 0.17.15
+      include: "scope"
     cooldown:
-      default-days: 7             # не чіпати щойно випущені релізи (supply-chain захист)
+      default-days: 7
       semver-major-days: 14
     groups:
-      # slint і slint-build релізяться синхронно — оновлювати лише парою
       slint:
         patterns:
           - "slint"
           - "slint-build"
-      # дрібні оновлення решти залежностей — одним PR замість десятка
       rust-minor-patch:
         patterns:
           - "*"
@@ -44,19 +35,13 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # fontique потрібен лише для feature-forwarding (fontconfig-dlopen) і має
-      # збігатися з версією, яку використовує Slint. Інакше в дереві залежностей
-      # з'являться дві різні fontique, і фіча не застосується до копіії Slint —
-      # AppImage мовчки втратить портабельність. Оновлюй вручну разом зі slint.
       - dependency-name: "fontique"
 
-  # ── GitHub Actions: .github/workflows/release.yml ───────────────────────
   - package-ecosystem: "github-actions"
-    directory: "/"                # "/" сканує .github/workflows
+    directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
+      interval: "cron"
+      cronjob: "0 9 * * *"
       timezone: "Europe/Kyiv"
     open-pull-requests-limit: 5
     assignees:
